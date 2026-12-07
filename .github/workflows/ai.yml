@@ -1,0 +1,45 @@
+name: ai
+
+# 触发规则同 server.yml。
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "ai/**"
+      - ".github/workflows/ai.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ai
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: ai/uv.lock
+
+      # Python 版本由 ai/.python-version 决定，--frozen 保证按 uv.lock 安装、不会改锁文件
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: ruff check
+        run: uv run ruff check .
+
+      - name: ruff format
+        run: uv run ruff format --check .
+
+      - name: pytest
+        run: uv run pytest
