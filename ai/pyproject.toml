@@ -1,0 +1,36 @@
+[project]
+name = "implmind-ai"
+version = "0.1.0"
+description = "ImplMind AI 服务：文档解析、切分、检索、生成（仅内部网络可访问）"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx2>=2.0",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# E/F: pycodestyle 与 pyflakes；I: import 排序；UP: 新语法；B: 常见 bug；S: 安全检查
+select = ["E", "F", "I", "UP", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # 测试里允许 assert 和硬编码的测试令牌
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
