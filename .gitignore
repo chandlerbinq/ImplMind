@@ -1,0 +1,30 @@
+# 本地学习资料（不上传）
+docs/GUIDE.md
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+
+# Java
+server/target/
+*.class
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# 前端
+node_modules/
+web/dist/
+
+# IDE 与系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
