@@ -18,6 +18,17 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+mybatis-plus:
+  global-config:
+    banner: false
+    db-config:
+      # 表主键为 bigint identity，由数据库生成
+      id-type: auto
+      # 带 deleted 字段的表（knowledge_base、document、conversation）走软删除
+      logic-delete-field: deleted
+      logic-delete-value: "true"
+      logic-not-delete-value: "false"
+
 management:
   endpoints:
     web:
