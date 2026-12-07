@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: implmind-server
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:implmind}
+    username: ${POSTGRES_USER:implmind}
+    # 密码没有默认值：缺失时启动失败，而不是带着空密码运行
+    password: ${POSTGRES_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: ${LOG_LEVEL:INFO}
+  structured:
+    format:
+      console: logstash
+    json:
+      # 字段对齐 ARCHITECTURE.md 第 11 节：timestamp, level, service, traceId, message
+      rename:
+        "[@timestamp]": timestamp
+      exclude: "@version,level_value"
+      add:
+        service: implmind-server
