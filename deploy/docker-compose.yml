@@ -1,0 +1,85 @@
+# ImplMind Docker Compose
+#
+# 用法（在 deploy/ 目录下执行；先运行一次 scripts/init-dev.sh）：
+#   docker compose --profile infra up -d    # 开发：只起 postgres、redis，端口绑定 127.0.0.1
+#   docker compose --profile full  up -d    # 演示：全量启动（server / ai / nginx 在 M3 加入）
+#
+# 变量来自仓库根目录 .env（deploy/.env 是指向它的符号链接，由 scripts/init-dev.sh 创建）。
+#
+# 为什么 postgres / redis 各写了两份？
+#   ARCHITECTURE.md 第 8 节规定：infra 为了本机直接运行 Java/Python 而映射 127.0.0.1 端口，
+#   full 不映射任何端口。Compose 的 profile 无法让同一个服务"只在某个 profile 下带端口"，
+#   所以用 YAML 锚点复用同一份配置，只在 *-infra 服务上追加 ports。
+#   两份服务使用相同的 container_name，同时启用两个 profile 会因名称冲突而启动失败，
+#   避免两个 postgres 进程同时写同一个数据目录。
+
+name: implmind
+
+x-postgres: &postgres
+  image: pgvector/pgvector:pg18
+  container_name: implmind-postgres
+  restart: unless-stopped
+  environment:
+    POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB 未设置}
+    POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER 未设置}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}
+  command: ["postgres", "-c", "shared_buffers=512MB"]
+  volumes:
+    # PostgreSQL 18 镜像的数据目录是 /var/lib/postgresql/18/docker，挂载点要用上一级
+    - ${APPDATA_DIR:?APPDATA_DIR 未设置}/postgres:/var/lib/postgresql
+  # 默认 /dev/shm 只有 64MB，HNSW 并行建索引会用到共享内存，不够时报 could not resize shared memory segment
+  shm_size: 256mb
+  mem_limit: 1536m
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+    start_period: 10s
+
+x-redis: &redis
+  image: redis:7-alpine
+  container_name: implmind-redis
+  restart: unless-stopped
+  environment:
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD 未设置}
+    # redis-cli 从该变量读取密码，healthcheck 不必把密码放进命令行
+    REDISCLI_AUTH: ${REDIS_PASSWORD}
+  # 密码通过环境变量传给 shell 展开，不写进镜像命令，docker inspect 看不到明文
+  # appendonly：Stream 里的入库任务重启后不丢
+  # volatile-lru：内存满时只淘汰带 TTL 的键（缓存、限流计数），不会淘汰没有 TTL 的 Stream
+  command:
+    - sh
+    - -c
+    - exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 200mb --maxmemory-policy volatile-lru
+  volumes:
+    - ${APPDATA_DIR}/redis:/data
+  mem_limit: 256m
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+services:
+  # ---------- full profile：不映射端口 ----------
+  postgres:
+    <<: *postgres
+    profiles: ["full"]
+
+  redis:
+    <<: *redis
+    profiles: ["full"]
+
+  # ---------- infra profile：只绑定本机回环地址 ----------
+  postgres-infra:
+    <<: *postgres
+    profiles: ["infra"]
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+  redis-infra:
+    <<: *redis
+    profiles: ["infra"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
