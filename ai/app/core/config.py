@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ai/app/core/config.py -> 仓库根目录。容器内没有这个文件，缺失时会被忽略，只读环境变量。
@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     embedding_dim: int = EMBEDDING_DIM
     embedding_batch_size: int = 32
 
+    # 切分与检索。chunk_size 约束的是正文长度，不含拼接在开头的标题路径（见 ingest/chunker.py）
+    chunk_size: int = 600
+    chunk_overlap: int = 100
+
     @field_validator("embedding_dim")
     @classmethod
     def _dim_matches_column(cls, value: int) -> int:
@@ -78,6 +82,15 @@ class Settings(BaseSettings):
         if value < 1:
             raise ValueError("EMBEDDING_BATCH_SIZE 必须 >= 1")
         return value
+
+    @model_validator(mode="after")
+    def _chunking_is_consistent(self) -> "Settings":
+        # 与 chunker 的校验一致，让错误配置在服务启动时就失败，而不是等到第一份文档入库
+        if self.chunk_size < 50:
+            raise ValueError("CHUNK_SIZE 过小（至少 50）")
+        if not 0 <= self.chunk_overlap < self.chunk_size:
+            raise ValueError("CHUNK_OVERLAP 必须 >= 0 且小于 CHUNK_SIZE")
+        return self
 
     @field_validator("internal_token")
     @classmethod

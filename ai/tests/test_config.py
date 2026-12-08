@@ -97,3 +97,21 @@ def test_api_keys_are_masked_in_repr() -> None:
     shown = repr(s) + str(s)
     for secret in ("sk-llm-secret-value", "sk-emb-secret-value", "pg-secret-value"):
         assert secret not in shown
+
+
+def test_chunking_defaults_match_the_documented_values() -> None:
+    s = make(internal_token="a" * 32)
+    assert (s.chunk_size, s.chunk_overlap) == (600, 100)  # ARCHITECTURE.md 7.2
+
+
+@pytest.mark.parametrize(
+    ("size", "overlap"), [(600, 600), (600, 601), (600, -1), (49, 0), (100, 100)]
+)
+def test_inconsistent_chunking_settings_fail_at_startup(size: int, overlap: int) -> None:
+    with pytest.raises(ValidationError, match="CHUNK"):
+        make(internal_token="a" * 32, chunk_size=size, chunk_overlap=overlap)
+
+
+def test_chunking_settings_can_be_overridden() -> None:
+    s = make(internal_token="a" * 32, chunk_size=800, chunk_overlap=150)
+    assert (s.chunk_size, s.chunk_overlap) == (800, 150)
