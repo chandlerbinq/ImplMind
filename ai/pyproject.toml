@@ -8,6 +8,10 @@ dependencies = [
     "uvicorn>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "openai>=3.66.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "pgvector>=0.5.1",
+    "redis>=8.2.0",
 ]
 
 [dependency-groups]
@@ -15,6 +19,9 @@ dev = [
     "pytest>=8.3",
     "httpx2>=2.0",
     "ruff>=0.8",
+    "testcontainers>=4.15.0",
+    "httpx>=0.29.0",
+    "pytest-asyncio>=1.5.0",
 ]
 
 [tool.uv]
@@ -34,3 +41,5 @@ select = ["E", "F", "I", "UP", "B", "S"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
