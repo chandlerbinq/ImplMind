@@ -12,6 +12,12 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.9",
     "pgvector>=0.5.1",
     "redis>=8.2.0",
+    # 固定在 1.x：pymupdf 2.0 起把 onnxruntime、numpy、networkx 等声明为硬依赖（约 110MB，
+    # 还带入 ONNX 推理运行时），与"容器内存受限、不在服务器上跑本地模型"的约束冲突。
+    # 1.28.2 是 1.x 的最新版且没有任何依赖；升级到 2.x 前必须先确认依赖是否变轻。
+    "pymupdf>=1.28,<2",
+    "python-docx>=1.2.0",
+    "markdown-it-py>=4.3.0",
 ]
 
 [dependency-groups]
