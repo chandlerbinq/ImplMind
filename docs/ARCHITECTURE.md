@@ -518,13 +518,13 @@ LIMIT :top_k;
 ## 14. 阶段计划（每周 10–15 小时，约 12 周）
 
 ### M0 工程底座（第 1 周）
-- [ ] Git 仓库、目录结构、`.gitignore`、`.env.example`、`.editorconfig`
-- [ ] `deploy/docker-compose.yml`（profile：infra / full）
-- [ ] server 骨架：Spring Boot 4.1、Flyway 建全部表、Actuator、统一响应与异常处理、traceId 过滤器
-- [ ] ai 骨架：FastAPI、配置加载、健康检查、内部 token 校验
-- [ ] 确认 MyBatis-Plus 对 Boot 4 的兼容性，结果写 ADR
-- [ ] 验证 instabox Secret 在 Docker 容器内是否生效，结果写 ADR
-- [ ] GitHub Actions 跑通 server 和 ai 两个模块（web 在 M3 加入）
+- [x] Git 仓库、目录结构、`.gitignore`、`.env.example`、`.editorconfig`
+- [x] `deploy/docker-compose.yml`（profile：infra / full）
+- [x] server 骨架：Spring Boot 4.1、Flyway 建全部表、Actuator、统一响应与异常处理、traceId 过滤器
+- [x] ai 骨架：FastAPI、配置加载、健康检查、内部 token 校验
+- [x] 确认 MyBatis-Plus 对 Boot 4 的兼容性，结果写 ADR
+- [x] 验证 instabox Secret 在 Docker 容器内是否生效，结果写 ADR
+- [x] GitHub Actions 跑通 server 和 ai 两个模块（web 在 M3 加入）
 - **验收**：`docker compose --profile infra up -d` 启动 postgres 和 redis；Java、Python 服务在本机启动后健康检查通过；Flyway 建表成功；CI 绿色
 
 ### M1 AI 核心（第 2–3 周）

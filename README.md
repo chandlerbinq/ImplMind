@@ -4,4 +4,4 @@
 
 - 架构与实施方案：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-> 项目开发中，当前阶段：M0 工程底座。
+> 项目开发中，当前阶段：M0 工程底座（已完成，待合并）；下一阶段：M1 AI 核心。
