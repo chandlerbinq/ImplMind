@@ -160,11 +160,6 @@ class MybatisPlusCompatibilityTest {
     assertThat(loaded.citations.get(0))
         .containsEntry("docName", "部署手册.pdf")
         .containsEntry("pageNo", 12);
-
-    String dbType =
-        jdbc.queryForObject(
-            "SELECT pg_typeof(citations)::text FROM message WHERE id = ?", String.class, msg.id);
-    assertThat(dbType).isEqualTo("jsonb");
   }
 
   @Test

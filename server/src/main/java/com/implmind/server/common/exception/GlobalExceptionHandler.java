@@ -24,11 +24,10 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 /**
  * 把所有异常转成统一响应 {@code {code, message, data, traceId}}。
  *
- * <p>继承 {@link ResponseEntityExceptionHandler}，让框架层异常（404、405、请求体不可读等）也走同一个出口， 错误码规则：400 一律
- * 40001；其余按“HTTP 状态码 × 100”（404 → 40400，405 → 40500，500 → 50000）， 与 ARCHITECTURE.md 5.2 “HTTP
- * 状态码与错误码首三位一致”相符。
+ * <p>继承 {@link ResponseEntityExceptionHandler}，让框架层异常（404、405、请求体不可读等）也走同一个出口。 框架层错误码的规则见 {@link
+ * #codeFor(int)}，与 ARCHITECTURE.md 5.2 一致。
  *
- * <p>响应里只放对调用方有用的信息：校验错误只给字段名和提示，不回显用户提交的值；未预期异常不返回异常消息， 详情只写日志（带 traceId）。
+ * <p>响应里只放对调用方有用的信息：校验错误只给字段名和提示，不回显用户提交的值；未预期异常不返回异常消息，详情只写日志（带 traceId）。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
@@ -124,16 +123,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     return builder.contentType(MediaType.APPLICATION_JSON).body(body);
   }
 
+  /**
+   * 框架层错误的错误码。400 固定为 40001；415 是独立的 41501（41500 只给上传文件的类型校验）；其余按 “HTTP 状态码 × 100”，与
+   * ARCHITECTURE.md 5.2 一致。
+   */
   private static int codeFor(int httpStatus) {
-    return httpStatus == 400 ? ErrorCode.VALIDATION_FAILED.code() : httpStatus * 100;
+    return switch (httpStatus) {
+      case 400 -> ErrorCode.VALIDATION_FAILED.code();
+      case 415 -> ErrorCode.UNSUPPORTED_MEDIA_TYPE.code();
+      default -> httpStatus * 100;
+    };
   }
 
   private static String messageFor(int httpStatus) {
     return switch (httpStatus) {
       case 400 -> ErrorCode.VALIDATION_FAILED.message();
       case 404 -> ErrorCode.NOT_FOUND.message();
-      case 405 -> "请求方法不支持";
-      case 406, 415 -> "请求内容类型不支持";
+      case 405 -> ErrorCode.METHOD_NOT_ALLOWED.message();
+      case 406 -> ErrorCode.NOT_ACCEPTABLE.message();
+      case 413 -> ErrorCode.FILE_TOO_LARGE.message();
+      case 415 -> ErrorCode.UNSUPPORTED_MEDIA_TYPE.message();
       case 500 -> ErrorCode.INTERNAL_ERROR.message();
       default -> httpStatus >= 500 ? "服务暂时不可用" : "请求失败";
     };

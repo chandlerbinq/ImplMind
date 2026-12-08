@@ -196,6 +196,43 @@ class CommonWebTest {
   }
 
   @Test
+  void uploadTooLargeIs41300WithMatchingMessage() throws Exception {
+    mockMvc
+        .perform(get("/test/too-large"))
+        .andExpect(status().isContentTooLarge())
+        .andExpect(jsonPath("$.code").value(41300))
+        .andExpect(jsonPath("$.message").value("文件过大"));
+  }
+
+  /** 框架层的 415 与业务校验的 41500（文件类型不支持）必须是不同的错误码。 */
+  @Test
+  void wrongContentTypeIs41501NotTheFileTypeCode() throws Exception {
+    mockMvc
+        .perform(post("/test/validate").contentType(MediaType.TEXT_PLAIN).content("x"))
+        .andExpect(status().isUnsupportedMediaType())
+        .andExpect(jsonPath("$.code").value(41501))
+        .andExpect(jsonPath("$.message").value("请求内容类型不支持"));
+  }
+
+  @Test
+  void businessFileTypeErrorKeepsCode41500() throws Exception {
+    mockMvc
+        .perform(get("/test/bad-file-type"))
+        .andExpect(status().isUnsupportedMediaType())
+        .andExpect(jsonPath("$.code").value(41500))
+        .andExpect(jsonPath("$.message").value("文件类型不支持"));
+  }
+
+  @Test
+  void unacceptableResponseTypeIs40600() throws Exception {
+    mockMvc
+        .perform(get("/test/ok").accept(MediaType.APPLICATION_XML))
+        .andExpect(status().isNotAcceptable())
+        .andExpect(jsonPath("$.code").value(40600))
+        .andExpect(jsonPath("$.message").value("不支持请求的响应类型"));
+  }
+
+  @Test
   void unexpectedExceptionIs50000AndHidesDetails() throws Exception {
     mockMvc
         .perform(get("/test/boom"))
@@ -248,6 +285,16 @@ class CommonWebTest {
     @GetMapping("/boom")
     ApiResponse<Void> boom() {
       throw new IllegalStateException("jdbc:postgresql://db:5432/implmind password=hunter2");
+    }
+
+    @GetMapping("/too-large")
+    ApiResponse<Void> tooLarge() {
+      throw new org.springframework.web.multipart.MaxUploadSizeExceededException(1024);
+    }
+
+    @GetMapping("/bad-file-type")
+    ApiResponse<Void> badFileType() {
+      throw new BusinessException(ErrorCode.UNSUPPORTED_FILE_TYPE);
     }
   }
 }

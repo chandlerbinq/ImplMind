@@ -18,12 +18,17 @@ public enum ErrorCode {
 
   NOT_FOUND(40400, "资源不存在"),
   DOCUMENT_NOT_FOUND(40401, "文档不存在"),
+  METHOD_NOT_ALLOWED(40500, "请求方法不支持"),
+  NOT_ACCEPTABLE(40600, "不支持请求的响应类型"),
 
   FILE_DUPLICATED(40901, "文件已存在"),
   DOCUMENT_BUSY(40902, "文档正在处理中，不能重新入库或删除"),
 
   FILE_TOO_LARGE(41300, "文件过大"),
+  /** 业务校验：上传文件的类型不在支持范围内。 */
   UNSUPPORTED_FILE_TYPE(41500, "文件类型不支持"),
+  /** 框架层：请求的 Content-Type 与接口要求不符。与 41500 区分，前端对两者的处理完全不同。 */
+  UNSUPPORTED_MEDIA_TYPE(41501, "请求内容类型不支持"),
 
   TOO_MANY_REQUESTS(42900, "请求过于频繁"),
 
