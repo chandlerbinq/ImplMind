@@ -18,7 +18,7 @@
 | SQL 增加 `d.kb_id = c.kb_id` | 防御数据不一致：如果某个 chunk 的 `kb_id` 与它所属文档的 `kb_id` 不同，按 chunk 过滤会把别的知识库的文档带出来。M0 审查（O5）提出过这个风险 | 只信任 `chunk.kb_id` |
 | SQL 增加 `JOIN knowledge_base ... deleted = false` | 知识库被软删除后，即使调用方仍传入该库的 ID（缓存、会话里保存的旧范围），也不应检索到内容 | 只依赖 Java 侧的过滤 |
 | 用 `set_config(name, value, true)` 代替 `SET LOCAL` | `SET LOCAL` 不支持参数占位符，要把数字拼进 SQL 字符串；`set_config` 可以走参数化，与"SQL 全部参数化"的规则一致 | 字符串拼接 `SET LOCAL` |
-| `ORDER BY` 只写距离一项，Python 侧再按 `(-score, chunkId)` 排序 | 多写一个排序键会让规划器放弃 HNSW 索引（退化为全表排序）。`relaxed_order` 返回的行本来就可能轻微乱序，客户端排序同时解决这两件事，并让同分结果的顺序确定 | `ORDER BY distance, c.id` |
+| `ORDER BY` 只写距离一项，Python 侧再按 `(-score, chunkId)` 排序 | 这是 pgvector 文档对使用索引的要求，SQL 与设计文档保持一致。`relaxed_order` 返回的行本来就可能轻微乱序，所以客户端排序不可省，顺带让同分结果的顺序确定。已知局限：恰好在 `LIMIT` 边界上的同分行取舍是任意的（内容相同的重复切片），不影响正确性。实测 PostgreSQL 18 加上 `c.id` 作为第二排序键时规划器会加 Incremental Sort，仍能走索引，但这依赖规划器行为，所以不采用 | `ORDER BY distance, c.id` |
 | 在只读事务内查询，设置 `statement_timeout`（10 秒） | 检索是纯读取。只读事务让"检索代码写了数据"在数据库层就报错；超时防止单个查询占住连接池 | 默认事务、无超时 |
 | 启动时检查 pgvector ≥ 0.8.0 | 0.8 之前没有 `iterative_scan`。低版本不会报错，只是带过滤的查询少返回结果，很难发现 | 不检查 |
 | `topK` 1–50、`kbIds` 最多 200 个、`query` 最长 2000 字符 | 在信任边界上限制输入规模，防止单个请求制造过大的查询或 Embedding 调用 | 不限制 |

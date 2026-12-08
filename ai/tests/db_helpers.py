@@ -6,6 +6,7 @@
 import itertools
 from dataclasses import dataclass
 
+from pgvector import Vector
 from psycopg_pool import AsyncConnectionPool
 
 _counter = itertools.count(1)
@@ -131,5 +132,26 @@ async def insert_task(
             "INSERT INTO ingest_task (doc_id, kb_id, action, status) "
             "VALUES (%s, %s, %s, %s) RETURNING id",
             (doc_id, kb_id, action, status),
+        )
+        return (await cur.fetchone())[0]
+
+
+async def add_chunk(
+    pool: AsyncConnectionPool,
+    *,
+    doc_id: int,
+    kb_id: int,
+    vector: list[float],
+    index: int = 0,
+    content: str = "内容",
+    heading_path: str | None = None,
+    page_no: int | None = None,
+) -> int:
+    """直接写入一个切片（绕过入库流程），用于检索测试造数据。"""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO chunk (doc_id, kb_id, chunk_index, content, heading_path, page_no, "
+            "char_count, embedding) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (doc_id, kb_id, index, content, heading_path, page_no, len(content), Vector(vector)),
         )
         return (await cur.fetchone())[0]

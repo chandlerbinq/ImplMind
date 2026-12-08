@@ -27,3 +27,13 @@ class FakeEmbedder:
             self._fail_times -= 1
             raise self._error
         return [vector_for(t) for t in texts]
+
+
+def mixed_vector(weights: dict[int, float]) -> list[float]:
+    """按指定维度的权重构造单位向量。两个这样的向量的余弦相似度可以手算：
+    mixed_vector({0: 1}) 与 mixed_vector({0: 3, 1: 4}) 的相似度是 3/5 = 0.6。"""
+    v = [0.0] * DIM
+    for index, weight in weights.items():
+        v[index] = weight
+    norm = sum(x * x for x in v) ** 0.5
+    return [x / norm for x in v]

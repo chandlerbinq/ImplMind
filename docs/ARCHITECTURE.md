@@ -319,7 +319,7 @@ LIMIT :top_k;
 ```
 - 普通 HNSW 是"先取近邻再过滤"，过滤条件较严时返回条数会少于 `top_k`；`iterative_scan` 解决这个问题。
 - `JOIN document` 保证已删除但 chunk 尚未清理的文档不会被检索到；`d.kb_id = c.kb_id` 防止 `chunk.kb_id` 与文档所属知识库不一致时越权；`JOIN knowledge_base` 保证已删除的知识库即使被传入也检索不到。
-- `ORDER BY` 只能写距离一项：再加排序键会让规划器放弃 HNSW 索引。`relaxed_order` 返回的行可能有轻微乱序，服务层按 `(-score, chunkId)` 重新排序。
+- `ORDER BY` 只写距离一项，这是 pgvector 文档对使用索引的要求。（实测 PostgreSQL 18 在加上第二个排序键时会在索引扫描之上增加 Incremental Sort，仍然走索引，但这依赖规划器行为，所以不依赖它。）`relaxed_order` 返回的行可能有轻微乱序，服务层按 `(-score, chunkId)` 重新排序，使同分结果的顺序确定。
 - 启动时检查 pgvector ≥ 0.8.0，低版本没有 `iterative_scan`，带过滤的查询会静默少返回结果。
 - 数据量在十万条 chunk 以内，上述写法足够，不按知识库拆分索引。
 
