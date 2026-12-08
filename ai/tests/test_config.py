@@ -149,3 +149,31 @@ def test_env_file_can_be_overridden_or_disabled(tmp_path, monkeypatch) -> None:
     with pytest.raises(ValidationError):
         config.get_settings()  # 没有任何来源提供 INTERNAL_TOKEN
     config.get_settings.cache_clear()
+
+
+def test_retrieval_defaults_match_the_documented_values() -> None:
+    settings = make(internal_token="a" * 32)
+    assert settings.retrieve_top_k == 5
+    assert settings.hnsw_ef_search == 100
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("retrieve_top_k", 0),
+        ("retrieve_top_k", 51),
+        ("retrieve_top_k", -1),
+        ("hnsw_ef_search", 0),
+        ("hnsw_ef_search", 1001),
+    ],
+)
+def test_retrieval_settings_out_of_range_fail_at_startup(field: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        make(internal_token="a" * 32, **{field: value})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("retrieve_top_k", 1), ("retrieve_top_k", 50), ("hnsw_ef_search", 1000)]
+)
+def test_retrieval_settings_boundaries_are_accepted(field: str, value: int) -> None:
+    assert getattr(make(internal_token="a" * 32, **{field: value}), field) == value

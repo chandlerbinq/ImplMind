@@ -16,6 +16,11 @@ MIN_TOKEN_LENGTH = 16
 # chunk.embedding 的列类型是 vector(1024)（见 V1__init.sql），维度改动需要新的 Flyway 脚本并重建索引
 EMBEDDING_DIM = 1024
 
+# 检索参数的上限。MAX_TOP_K 同时是接口 topK 的上限（见 api/retrieve.py）；
+# MAX_EF_SEARCH 是 pgvector 对 hnsw.ef_search 的硬上限
+MAX_TOP_K = 50
+MAX_EF_SEARCH = 1000
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -74,6 +79,25 @@ class Settings(BaseSettings):
     # Java 写入、Python 只读的共享卷。document.storage_path 是相对于它的路径
     upload_dir: Path = Path("/data/appdata/implmind/uploads")
     upload_max_size_mb: int = 50
+
+    # 向量检索（ARCHITECTURE.md 第 6 节）
+    retrieve_top_k: int = 5  # /internal/retrieve 未指定 topK 时的默认值
+    hnsw_ef_search: int = 100  # HNSW 查询时的候选队列长度：越大召回越高、越慢
+
+    @field_validator("retrieve_top_k")
+    @classmethod
+    def _top_k_in_range(cls, value: int) -> int:
+        if not 1 <= value <= MAX_TOP_K:
+            raise ValueError(f"RETRIEVE_TOP_K 必须在 1 到 {MAX_TOP_K} 之间")
+        return value
+
+    @field_validator("hnsw_ef_search")
+    @classmethod
+    def _ef_search_in_range(cls, value: int) -> int:
+        # pgvector 允许 1–1000；越界值会被 set_config 接受但在查询时才失败，所以启动时就拒绝
+        if not 1 <= value <= MAX_EF_SEARCH:
+            raise ValueError(f"HNSW_EF_SEARCH 必须在 1 到 {MAX_EF_SEARCH} 之间")
+        return value
 
     @field_validator("embedding_dim")
     @classmethod
