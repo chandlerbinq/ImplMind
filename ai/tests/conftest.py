@@ -7,6 +7,7 @@ from pathlib import Path
 import psycopg
 import pytest
 import pytest_asyncio
+import redis.asyncio as aioredis
 from fastapi.testclient import TestClient
 from psycopg_pool import AsyncConnectionPool
 from testcontainers.community.postgres import PostgresContainer
@@ -54,6 +55,8 @@ MIGRATION_DIR = (
 PG_IMAGE = "pgvector/pgvector:pg18"  # 与 deploy/docker-compose.yml 一致
 REDIS_IMAGE = "redis:7-alpine"
 PG_USER, PG_PASSWORD, PG_DB = "test", "test-only-password", "implmind"
+# 与 deploy/docker-compose.yml 一致：生产的 Redis 带 --requirepass，测试走同样的认证路径
+REDIS_TEST_PASSWORD = "redis-test-only-password"
 
 # 本地没有 Docker 时跳过；CI 里必须真正运行，缺失就失败，不能让覆盖悄悄消失
 IN_CI = bool(os.environ.get("CI"))
@@ -153,9 +156,25 @@ async def pool(pg_settings: Settings) -> AsyncIterator[AsyncConnectionPool]:
 
 @pytest.fixture(scope="session")
 def redis_container() -> Iterator[RedisContainer]:
-    container = RedisContainer(REDIS_IMAGE)
+    container = RedisContainer(REDIS_IMAGE, password=REDIS_TEST_PASSWORD)
     _start_or_skip(container)
     try:
         yield container
     finally:
         container.stop()
+
+
+@pytest_asyncio.fixture
+async def redis_client(redis_container: RedisContainer) -> AsyncIterator[aioredis.Redis]:
+    """每个测试一个干净的 Redis：开始前清空所有键，结束后关闭连接。"""
+    client = aioredis.Redis(
+        host=redis_container.get_container_host_ip(),
+        port=int(redis_container.get_exposed_port(6379)),
+        password=REDIS_TEST_PASSWORD,
+        decode_responses=True,
+    )
+    await client.flushall()
+    try:
+        yield client
+    finally:
+        await client.aclose()

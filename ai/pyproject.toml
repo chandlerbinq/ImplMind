@@ -29,6 +29,7 @@ dev = [
     "testcontainers>=4.15.0",
     "httpx>=0.29.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-timeout>=2.4.0",
 ]
 
 [tool.uv]
@@ -51,4 +52,7 @@ select = ["E", "F", "I", "UP", "B", "S"]
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+# 任何一个测试超过 60 秒就判定失败并给出堆栈。涉及 Redis 阻塞读取、子进程的测试一旦出问题会无限挂起，
+# 没有这个上限就只能等 CI 的作业超时（10 分钟），而且没有任何有用的信息
+timeout = 60
 asyncio_default_fixture_loop_scope = "function"
