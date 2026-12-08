@@ -2,7 +2,7 @@
 
 > 本文档是项目的唯一设计依据。开发中如需改动架构、接口契约或数据表，先修改本文档（并在 `docs/adr/` 记录原因），再改代码。
 >
-> 版本：v1.2　｜　定稿日期：2026-12　｜　变更记录见第 17 节
+> 版本：v1.3　｜　定稿日期：2026-12　｜　变更记录见第 17 节
 
 ---
 
@@ -217,6 +217,14 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 | POST | `/internal/chat` | `{query, kbIds[], history:[{role, content}]}` | SSE，见 5.5 |
 
 - `history` 由 Java 取最近 3 轮（6 条消息）传入。
+- `/internal/retrieve` 的约定（M1，见 `docs/adr/0004-retrieve-contract.md`）：
+  - `kbIds` 必填；缺失返回 422，**不会**被当作"全部知识库"。空数组返回 `{chunks: []}`，不调用 Embedding、不查库。元素为正整数或纯数字字符串，去重后最多 200 个。
+  - `topK` 取值 1–50，缺省为 `RETRIEVE_TOP_K`（默认 5）；`query` 去除首尾空白后 1–2000 字符。
+  - 只返回 `READY`、未删除文档的切片，且文档与知识库都未删除。结果按 `score` 降序，`score` 为余弦相似度（`1 - 余弦距离`），保留 6 位小数。
+  - **不在此接口做相关度阈值过滤**：评测、MCP 等调用方需要原始分数。"没有相关内容"的判定在 `/internal/chat` 中完成（`RELEVANCE_THRESHOLD`）。
+  - `chunkId`、`docId` 以字符串返回，与 5.5 一致。`headingPath`、`pageNo` 可为 `null`。
+  - 错误：401 密钥错误；422 参数不合法（响应不回显请求内容）；502 Embedding 服务失败；503 数据库不可用或服务尚未就绪；500 其它。
+  - 查询文本不写入日志，只记录长度和耗时。
 - 删除 chunk 不提供同步接口，统一通过 Redis Stream 的 `delete_doc`、`delete_kb` 任务完成（见 5.6），以便失败重试。
 
 ### 5.5 SSE 事件格式（Python → Java → 前端，格式保持一致）
@@ -295,19 +303,24 @@ CREATE INDEX idx_chunk_doc       ON chunk (doc_id);
 
 **带权限过滤的向量检索**
 ```sql
-SET LOCAL hnsw.iterative_scan = relaxed_order;  -- pgvector 0.8+：过滤后结果不足时继续扫描索引
-SET LOCAL hnsw.ef_search = 100;
+-- 在只读事务内执行；SET LOCAL 不能带参数，所以用 set_config(..., true)，效果等同
+SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true),  -- pgvector 0.8+：过滤后结果不足时继续扫描索引
+       set_config('hnsw.ef_search', '100', true);
 
 SELECT c.id, c.doc_id, d.file_name, c.content, c.heading_path, c.page_no,
        1 - (c.embedding <=> :query_vec) AS score
 FROM chunk c
-JOIN document d ON d.id = c.doc_id AND d.deleted = false AND d.status = 'READY'
+JOIN document d ON d.id = c.doc_id AND d.kb_id = c.kb_id
+               AND d.deleted = false AND d.status = 'READY'
+JOIN knowledge_base k ON k.id = c.kb_id AND k.deleted = false
 WHERE c.kb_id = ANY(:kb_ids)
 ORDER BY c.embedding <=> :query_vec
 LIMIT :top_k;
 ```
 - 普通 HNSW 是"先取近邻再过滤"，过滤条件较严时返回条数会少于 `top_k`；`iterative_scan` 解决这个问题。
-- `JOIN document` 保证已删除但 chunk 尚未清理的文档不会被检索到。
+- `JOIN document` 保证已删除但 chunk 尚未清理的文档不会被检索到；`d.kb_id = c.kb_id` 防止 `chunk.kb_id` 与文档所属知识库不一致时越权；`JOIN knowledge_base` 保证已删除的知识库即使被传入也检索不到。
+- `ORDER BY` 只能写距离一项：再加排序键会让规划器放弃 HNSW 索引。`relaxed_order` 返回的行可能有轻微乱序，服务层按 `(-score, chunkId)` 重新排序。
+- 启动时检查 pgvector ≥ 0.8.0，低版本没有 `iterative_scan`，带过滤的查询会静默少返回结果。
 - 数据量在十万条 chunk 以内，上述写法足够，不按知识库拆分索引。
 
 **实现约定**（`V1__init.sql`，M0 起生效）
@@ -589,6 +602,10 @@ LIMIT :top_k;
 ---
 
 ## 17. 变更记录
+
+### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`）
+- 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
+- 检索 SQL：增加 `d.kb_id = c.kb_id`、`knowledge_base.deleted = false`，用 `set_config` 代替 `SET LOCAL`，说明排序约束（第 6 节）。
 
 ### v1.2（M0 实现同步，见 `docs/adr/0003-m0-implementation-conventions.md`）
 - 错误码：新增 40400、40500、40600、41501、50000，明确未列出的框架层错误按 `状态码 × 100` 生成；错误响应不回显用户输入（5.2）。
