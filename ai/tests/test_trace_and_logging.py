@@ -1,12 +1,15 @@
+import asyncio
 import json
 import logging
 import re
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
 from app.core.config import Settings
 from app.core.logging import JsonFormatter, trace_id_var
+from app.core.middleware import TraceIdMiddleware
 from app.main import create_app
 from tests.conftest import TEST_TOKEN
 
@@ -37,12 +40,39 @@ def test_rejected_requests_also_carry_trace_id(client: TestClient) -> None:
     assert response.headers["x-trace-id"] == "from-java-1"
 
 
-def test_trace_id_does_not_leak_between_requests(client: TestClient, auth: dict[str, str]) -> None:
+def test_trace_id_is_reset_after_the_request_finishes() -> None:
+    """直接驱动中间件，在同一个任务里检查。TestClient 在别的线程跑应用，测不出复位。"""
+
+    async def inner_app(scope: Scope, receive: Receive, send: Send) -> None:
+        # 请求处理期间，traceId 必须已经生效
+        assert trace_id_var.get() == "req-one"
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def run() -> tuple[str | None, str | None]:
+        async def receive() -> dict:
+            return {"type": "http.request"}
+
+        async def send(_message: dict) -> None:
+            return None
+
+        scope = {"type": "http", "headers": [(b"x-trace-id", b"req-one")]}
+        before = trace_id_var.get()
+        await TraceIdMiddleware(inner_app)(scope, receive, send)
+        return before, trace_id_var.get()
+
+    before, after = asyncio.run(run())
+    assert before is None
+    assert after is None  # 去掉中间件里的 reset，这里会得到 "req-one"
+
+
+def test_consecutive_requests_get_independent_trace_ids(
+    client: TestClient, auth: dict[str, str]
+) -> None:
     first = client.get("/internal/health", headers={**auth, "X-Trace-Id": "req-one"})
     second = client.get("/internal/health", headers=auth)
     assert first.headers["x-trace-id"] == "req-one"
     assert second.headers["x-trace-id"] != "req-one"
-    assert trace_id_var.get() is None
 
 
 def test_json_formatter_has_documented_fields() -> None:

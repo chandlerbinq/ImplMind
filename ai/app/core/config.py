@@ -9,8 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # ai/app/core/config.py -> 仓库根目录。容器内没有这个文件，缺失时会被忽略，只读环境变量。
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
-_MIN_TOKEN_LENGTH = 16
-_PLACEHOLDER_TOKENS = {"change_me", "changeme", ""}
+# 示例值 change_me 只有 9 个字符，会被长度检查拒绝，所以不需要单独维护一份"示例值黑名单"
+MIN_TOKEN_LENGTH = 16
 
 
 class Settings(BaseSettings):
@@ -29,11 +29,10 @@ class Settings(BaseSettings):
     @field_validator("internal_token")
     @classmethod
     def _token_must_be_real(cls, value: SecretStr) -> SecretStr:
-        token = value.get_secret_value().strip()
-        if token.lower() in _PLACEHOLDER_TOKENS or len(token) < _MIN_TOKEN_LENGTH:
+        if len(value.get_secret_value().strip()) < MIN_TOKEN_LENGTH:
             raise ValueError(
-                f"INTERNAL_TOKEN 必须是至少 {_MIN_TOKEN_LENGTH} 个字符的真实密钥，"
-                "不能为空或沿用示例值。生成：openssl rand -hex 32"
+                f"INTERNAL_TOKEN 必须是至少 {MIN_TOKEN_LENGTH} 个字符的真实密钥，"
+                "不能为空或沿用示例值 change_me。生成：openssl rand -hex 32"
             )
         return value
 

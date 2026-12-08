@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings, get_settings
+from app.core.config import MIN_TOKEN_LENGTH, Settings, get_settings
 
 
 def make(**kwargs: object) -> Settings:
@@ -20,19 +20,26 @@ def test_token_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
         make()
 
 
-@pytest.mark.parametrize("placeholder", ["change_me", "CHANGE_ME", "changeme", "", "   "])
-def test_placeholder_token_is_rejected(placeholder: str) -> None:
+@pytest.mark.parametrize("too_short", ["change_me", "CHANGE_ME", "", "   ", "a" * 15])
+def test_example_empty_and_short_tokens_are_rejected(too_short: str) -> None:
     with pytest.raises(ValidationError):
-        make(internal_token=placeholder)
+        make(internal_token=too_short)
 
 
-def test_short_token_is_rejected_and_not_echoed_in_error() -> None:
-    short = "short-secret-xyz"  # 16 个字符以下
-    assert len(short) < 20
+def test_minimum_length_boundary() -> None:
+    assert MIN_TOKEN_LENGTH == 16  # 改动最小长度是安全策略变更，需要同步文档
+    make(internal_token="a" * MIN_TOKEN_LENGTH)  # 恰好 16 个字符：通过
+    with pytest.raises(ValidationError):
+        make(internal_token="a" * (MIN_TOKEN_LENGTH - 1))  # 15 个：拒绝
+
+
+def test_rejected_token_is_not_echoed_in_error() -> None:
+    secret = "s3cret-9z-short"  # 15 个字符，必定被拒绝
+    assert len(secret) < MIN_TOKEN_LENGTH
     with pytest.raises(ValidationError) as exc_info:
-        make(internal_token="s3cret-9z")
-    assert "s3cret-9z" not in str(exc_info.value)
-    assert short not in str(exc_info.value)
+        make(internal_token=secret)
+    assert secret not in str(exc_info.value)
+    assert secret not in repr(exc_info.value)
 
 
 def test_values_come_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
