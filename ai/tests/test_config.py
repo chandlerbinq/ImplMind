@@ -60,3 +60,40 @@ def test_token_is_masked_in_repr() -> None:
     settings = make(internal_token="z" * 32)
     assert "z" * 32 not in repr(settings)
     assert "z" * 32 not in str(settings)
+
+
+def test_new_settings_have_documented_defaults() -> None:
+    s = make(internal_token="a" * 32)
+    assert (s.embedding_base_url, s.embedding_model) == (
+        "https://api.siliconflow.cn/v1",
+        "BAAI/bge-m3",
+    )
+    assert s.embedding_dim == 1024 and s.embedding_batch_size == 32
+    assert s.llm_timeout_seconds == 60 and s.llm_first_token_timeout_seconds == 15
+    assert s.llm_thinking_enabled is False  # 问答默认关闭思考
+    # 密钥没有默认值：没配置就是 None，由用到它的组件报错
+    assert s.llm_api_key is None and s.embedding_api_key is None and s.postgres_password is None
+
+
+@pytest.mark.parametrize("dim", [512, 768, 1023, 1025, 2048])
+def test_embedding_dim_other_than_1024_is_rejected(dim: int) -> None:
+    # 数据库列是 vector(1024)，改维度必须先有 Flyway 脚本，不能只改环境变量
+    with pytest.raises(ValidationError, match="1024"):
+        make(internal_token="a" * 32, embedding_dim=dim)
+
+
+def test_embedding_batch_size_must_be_positive() -> None:
+    with pytest.raises(ValidationError):
+        make(internal_token="a" * 32, embedding_batch_size=0)
+
+
+def test_api_keys_are_masked_in_repr() -> None:
+    s = make(
+        internal_token="a" * 32,
+        llm_api_key="sk-llm-secret-value",
+        embedding_api_key="sk-emb-secret-value",
+        postgres_password="pg-secret-value",
+    )
+    shown = repr(s) + str(s)
+    for secret in ("sk-llm-secret-value", "sk-emb-secret-value", "pg-secret-value"):
+        assert secret not in shown

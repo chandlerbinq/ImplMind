@@ -12,6 +12,9 @@ _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 # 示例值 change_me 只有 9 个字符，会被长度检查拒绝，所以不需要单独维护一份"示例值黑名单"
 MIN_TOKEN_LENGTH = 16
 
+# chunk.embedding 的列类型是 vector(1024)（见 V1__init.sql），维度改动需要新的 Flyway 脚本并重建索引
+EMBEDDING_DIM = 1024
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -25,6 +28,56 @@ class Settings(BaseSettings):
     internal_token: SecretStr
     ai_port: int = 8000
     log_level: str = "INFO"
+
+    # ---- 以下各项的变量名与默认值以 .env.example 为准 ----
+    # 密钥和模型名没有默认值，且设为可选：只有真正用到它们的组件（数据库连接池、模型客户端）
+    # 在构造时检查并报出清晰的错误，这样不涉及它们的代码和测试不必配置整套环境。
+
+    # PostgreSQL
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "implmind"
+    postgres_user: str = "implmind"
+    postgres_password: SecretStr | None = None
+
+    # Redis
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    redis_password: SecretStr | None = None
+
+    # 大模型（OpenAI 兼容接口）
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_api_key: SecretStr | None = None
+    llm_model: str | None = None
+    llm_timeout_seconds: float = 60  # 总超时：超过即判定失败
+    llm_first_token_timeout_seconds: float = 15  # 首 token 超时：超过即判定失败
+    # 推理模型默认会先"思考"，首 token 更慢且思考内容也计费。问答默认关闭，M4 评测时再对比。
+    # 关闭时会向接口发送 DeepSeek 的 thinking 参数；换用不支持该参数的厂商时需要处理。
+    llm_thinking_enabled: bool = False
+
+    # Embedding（维度固定 1024，换模型需重建索引）
+    embedding_base_url: str = "https://api.siliconflow.cn/v1"
+    embedding_api_key: SecretStr | None = None
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_dim: int = EMBEDDING_DIM
+    embedding_batch_size: int = 32
+
+    @field_validator("embedding_dim")
+    @classmethod
+    def _dim_matches_column(cls, value: int) -> int:
+        if value != EMBEDDING_DIM:
+            raise ValueError(
+                f"EMBEDDING_DIM 必须是 {EMBEDDING_DIM}：数据库列是 vector({EMBEDDING_DIM})，"
+                "换维度需要先写 Flyway 脚本并重建索引（见 ARCHITECTURE.md 第 3 节）"
+            )
+        return value
+
+    @field_validator("embedding_batch_size")
+    @classmethod
+    def _batch_size_positive(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("EMBEDDING_BATCH_SIZE 必须 >= 1")
+        return value
 
     @field_validator("internal_token")
     @classmethod
