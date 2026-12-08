@@ -45,7 +45,8 @@ x-redis: &redis
     REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD 未设置}
     # redis-cli 从该变量读取密码，healthcheck 不必把密码放进命令行
     REDISCLI_AUTH: ${REDIS_PASSWORD}
-  # 密码通过环境变量传给 shell 展开，不写进镜像命令，docker inspect 看不到明文
+  # 口令经环境变量传给 shell 展开，不出现在启动命令（Config.Cmd）和进程参数里；
+  # 但环境变量本身 docker inspect 仍然可见，能执行 docker 命令的用户等同于 root（见 ARCHITECTURE.md 第 8 节）
   # appendonly：Stream 里的入库任务重启后不丢
   # volatile-lru：内存满时只淘汰带 TTL 的键（缓存、限流计数），不会淘汰没有 TTL 的 Stream
   command:
