@@ -17,3 +17,11 @@ class PermanentIngestError(IngestError):
 
 class RetryableIngestError(IngestError):
     """可能是暂时性的：模型接口超时、数据库连接中断、共享卷暂时不可读等。"""
+
+
+class ConfigurationError(Exception):
+    """配置有误导致无法工作，重试没有意义（如认证失败）。
+
+    消息只说明该检查哪个配置，不含密码或服务端返回的原文。入口把它映射成退出码 2，
+    与"缺少必填配置"同类：一行清晰的说明，而不是一屏堆栈。
+    """
