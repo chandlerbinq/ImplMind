@@ -18,6 +18,7 @@ dependencies = [
     "pymupdf>=1.28,<2",
     "python-docx>=1.2.0",
     "markdown-it-py>=4.3.0",
+    "jieba>=0.42.1",
 ]
 
 [dependency-groups]
@@ -42,7 +43,9 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]  # 测试里允许 assert 和硬编码的测试令牌
+# 测试里允许 assert、硬编码的测试令牌、用 random.Random(seed) 生成可复现的测试数据，
+# 以及用 subprocess 在全新进程里运行我们自己的代码（固定参数，没有外部输入）
+"tests/**" = ["S101", "S105", "S106", "S311", "S603"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
