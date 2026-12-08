@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     chunk_size: int = 600
     chunk_overlap: int = 100
 
+    # 入库 Worker（ARCHITECTURE.md 5.6）
+    ingest_stream: str = "implmind:ingest"
+    ingest_consumer_group: str = "ai-workers"
+    ingest_max_attempts: int = 3  # 含首次处理
+    # Java 写入、Python 只读的共享卷。document.storage_path 是相对于它的路径
+    upload_dir: Path = Path("/data/appdata/implmind/uploads")
+    upload_max_size_mb: int = 50
+
     @field_validator("embedding_dim")
     @classmethod
     def _dim_matches_column(cls, value: int) -> int:
@@ -74,6 +82,13 @@ class Settings(BaseSettings):
                 f"EMBEDDING_DIM 必须是 {EMBEDDING_DIM}：数据库列是 vector({EMBEDDING_DIM})，"
                 "换维度需要先写 Flyway 脚本并重建索引（见 ARCHITECTURE.md 第 3 节）"
             )
+        return value
+
+    @field_validator("ingest_max_attempts", "upload_max_size_mb")
+    @classmethod
+    def _at_least_one(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("INGEST_MAX_ATTEMPTS 与 UPLOAD_MAX_SIZE_MB 必须 >= 1")
         return value
 
     @field_validator("embedding_batch_size")

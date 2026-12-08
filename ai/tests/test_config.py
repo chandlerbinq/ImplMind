@@ -115,3 +115,16 @@ def test_inconsistent_chunking_settings_fail_at_startup(size: int, overlap: int)
 def test_chunking_settings_can_be_overridden() -> None:
     s = make(internal_token="a" * 32, chunk_size=800, chunk_overlap=150)
     assert (s.chunk_size, s.chunk_overlap) == (800, 150)
+
+
+def test_ingest_settings_defaults_match_the_documented_values() -> None:
+    s = make(internal_token="a" * 32)
+    assert (s.ingest_stream, s.ingest_consumer_group) == ("implmind:ingest", "ai-workers")
+    assert s.ingest_max_attempts == 3  # 含首次（5.6）
+    assert s.upload_max_size_mb == 50  # 与 Java 侧 UPLOAD_MAX_SIZE_MB 一致
+
+
+@pytest.mark.parametrize("field", ["ingest_max_attempts", "upload_max_size_mb"])
+def test_ingest_limits_must_be_positive(field: str) -> None:
+    with pytest.raises(ValidationError):
+        make(internal_token="a" * 32, **{field: 0})
