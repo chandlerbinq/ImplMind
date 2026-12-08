@@ -15,7 +15,8 @@ if [[ ! -f .env ]]; then
 fi
 
 # 只读取 APPDATA_DIR，不 source 整个 .env（密码里可能有 shell 特殊字符）
-appdata="$(grep -E '^APPDATA_DIR=' .env | head -n1 | cut -d= -f2- | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')"
+# .env 里没有这一行时 grep 返回 1，在 set -e + pipefail 下会让脚本静默退出，所以加 || true 走默认值
+appdata="$(grep -E '^APPDATA_DIR=' .env | head -n1 | cut -d= -f2- | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' || true)"
 appdata="${appdata:-/data/appdata/implmind}"
 
 mkdir -p "$appdata"/{postgres,redis,uploads,backup}

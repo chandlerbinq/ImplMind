@@ -16,10 +16,21 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
   key="${BASH_REMATCH[1]}"
   value="${BASH_REMATCH[2]}"
-  # 去掉行内注释（# 前必须有空白，密码里的 # 不受影响）和首尾空白
-  value="$(sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$value")"
-  # 去掉成对的引号
-  if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+  # 先识别成对的引号，再处理注释：引号内的 " #" 是值的一部分，不是注释。
+  # 规则与 docker compose、python-dotenv 一致：未加引号的值里，空白加 # 之后才是行内注释。
+  if [[ "$value" =~ ^[[:space:]]*\"([^\"]*)\"([[:space:]]+#.*)?[[:space:]]*$ ]]; then
+    value="${BASH_REMATCH[1]}"
+  elif [[ "$value" =~ ^[[:space:]]*\'([^\']*)\'([[:space:]]+#.*)?[[:space:]]*$ ]]; then
+    value="${BASH_REMATCH[1]}"
+  else
+    value="$(sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$value")"
+  fi
+  # docker compose 会展开值里的 $name，而 python-dotenv 和本脚本不会：同一个口令，
+  # 数据库容器按展开后的值初始化，Java 却用原值连接，认证失败且很难排查。直接拒绝，只报变量名。
+  if [[ "$value" == *'$'* ]]; then
+    echo "错误：$ENV_FILE 中 $key 的值含有 \$，各工具对它的解释不一致。请改用 openssl rand -hex 32 生成的值。" >&2
+    exit 1
+  fi
   # 已经存在的真实环境变量优先（与 docker compose、pydantic-settings 的规则一致）
   [[ -v "$key" ]] || export "$key=$value"
 done <"$ENV_FILE"
