@@ -107,10 +107,12 @@ def _is_valid_toc_entry(entry: list, page_count: int) -> bool:
 
 
 def _blocks_from_toc(pages: list[list[_Line]], toc: list[list], doc_name: str) -> list[Block]:
-    """每个书签管辖从它所在页到下一个书签之前的页面。
+    """每个书签管辖从它所在页到下一个书签之前的页面；每页产出一个块，块不跨页。
 
-    书签只精确到页，同一页内多个书签的内容无法再细分，该页的全部内容归给页内最后一个书签之前的路径
-    会丢失层次，所以这里按"页的起始书签"归属：一页的内容归属于覆盖该页起点的最深书签路径。
+    块不跨页是为了让引用的页码准确：如果把一个跨多页的章节合并成一个块，之后切出的 chunk 会全部
+    标成起始页。同一标题下相邻的小块由切分器重新打包。
+
+    限制：书签只精确到页。同一页内出现多个书签时，该页全部内容归属于其中最后一个（最深的）书签。
     """
     # 先把每个书签展开成它的标题路径
     paths: list[tuple[int, tuple[str, ...]]] = []  # (起始页, 路径)
@@ -136,26 +138,13 @@ def _blocks_from_toc(pages: list[list[_Line]], toc: list[list], doc_name: str) -
         text = "\n".join(line.text for line in page)
         # 页首若就是书签标题本身，去掉它（标题已经在路径里，不重复作为正文）
         blocks.append(Block(_strip_leading_title(text, owner), owner, page_no=page_no))
-    return _merge_pages(blocks)
+    return blocks
 
 
 def _strip_leading_title(text: str, path: tuple[str, ...]) -> str:
     title = path[-1]
     first, _, rest = text.partition("\n")
     return rest if first.strip() == title and rest.strip() else text
-
-
-def _merge_pages(blocks: list[Block]) -> list[Block]:
-    """相邻页属于同一标题路径时合并；page_no 取起始页。"""
-    merged: list[Block] = []
-    for block in blocks:
-        if merged and merged[-1].heading_path == block.heading_path:
-            merged[-1] = Block(
-                merged[-1].text + "\n" + block.text, block.heading_path, merged[-1].page_no
-            )
-        else:
-            merged.append(block)
-    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +210,8 @@ def _blocks_from_lines(
         buffer, buffer_page = [], None
 
     for p, page in enumerate(pages):
+        # 翻页时结束上一块：块不跨页（原因见 _blocks_from_toc）。标题栈保留，新页内容仍属同一标题
+        flush()
         for i, line in enumerate(page):
             if (p, i) in headings:
                 flush()

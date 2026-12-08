@@ -319,6 +319,52 @@ def test_pdf_with_uniform_font_degrades_to_one_block_per_page() -> None:
     ]
 
 
+def pdf_section_spanning_pages() -> bytes:
+    """第一章跨第 1、2 页，第二章跨第 3、4 页，用书签标出。"""
+    pdf = pymupdf.open()
+    for text in (
+        "第一章的第一页内容，较长的一段文字。",
+        "第一章的第二页内容，继续往下写。",
+        "第二章的第一页内容，换了新章节。",
+        "第二章的第二页内容，到这里结束。",
+    ):
+        add_text(pdf.new_page(), 80, text, 11)
+    pdf.set_toc([[1, "第一章", 1], [1, "第二章", 3]])
+    return pdf.tobytes()
+
+
+def test_pdf_blocks_never_span_pages_so_citations_show_the_right_page() -> None:
+    # 一个跨多页的章节如果合并成一个块、页码取起始页，之后切出的 chunk 会全部标成第一页：
+    # 第 9 页的内容引用成第 7 页。块必须不跨页
+    doc = parse_pdf(pdf_section_spanning_pages(), DOC)
+    assert [(b.page_no, b.heading_path[-1]) for b in doc.blocks] == [
+        (1, "第一章"),
+        (2, "第一章"),
+        (3, "第二章"),
+        (4, "第二章"),
+    ]
+    assert "第二页" in doc.blocks[1].text  # 第 2 页的文字确实在页码 2 的块里
+
+
+def test_pdf_font_inferred_sections_also_split_at_page_boundaries() -> None:
+    pdf = pymupdf.open()
+    pdf.new_page()
+    pdf.new_page()
+    # 页对象依赖所属的 pdf 对象，每次通过 pdf[i] 重新获取，不要同时持有多个 new_page() 的返回值
+    add_text(pdf[0], 80, "第一章 概述", 20)
+    for k in range(6):
+        add_text(pdf[0], 120 + k * 16, f"这是第一页第 {k} 行正文内容，用于填充页面。", 11)
+    for k in range(6):
+        add_text(pdf[1], 80 + k * 16, f"这是第二页第 {k} 行正文内容，仍属于第一章。", 11)
+    doc = parse_pdf(pdf.tobytes(), DOC)
+    assert doc.has_structure
+    assert [(b.page_no, b.heading_path[-1]) for b in doc.blocks] == [
+        (1, "第一章 概述"),
+        (2, "第一章 概述"),
+    ]
+    assert "第二页" not in doc.blocks[0].text and "第一页" not in doc.blocks[1].text
+
+
 def test_pdf_page_numbers_are_always_recorded() -> None:
     for data in (pdf_with_bookmarks(), pdf_with_font_headings(), pdf_plain()):
         assert all(b.page_no is not None and b.page_no >= 1 for b in parse_pdf(data, DOC).blocks)
