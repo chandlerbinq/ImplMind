@@ -128,3 +128,24 @@ def test_ingest_settings_defaults_match_the_documented_values() -> None:
 def test_ingest_limits_must_be_positive(field: str) -> None:
     with pytest.raises(ValidationError):
         make(internal_token="a" * 32, **{field: 0})
+
+
+def test_env_file_can_be_overridden_or_disabled(tmp_path, monkeypatch) -> None:
+    from app.core import config
+
+    custom = tmp_path / "custom.env"
+    custom.write_text(
+        "INTERNAL_TOKEN=from-custom-file-0123456789\nAI_PORT=9123\n", encoding="utf-8"
+    )
+    monkeypatch.delenv("INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("AI_PORT", raising=False)
+
+    monkeypatch.setenv("IMPLMIND_ENV_FILE", str(custom))
+    config.get_settings.cache_clear()
+    assert config.get_settings().ai_port == 9123  # 读了指定的文件，没有读仓库根目录的 .env
+
+    monkeypatch.setenv("IMPLMIND_ENV_FILE", "")  # 空串：不读任何文件
+    config.get_settings.cache_clear()
+    with pytest.raises(ValidationError):
+        config.get_settings()  # 没有任何来源提供 INTERNAL_TOKEN
+    config.get_settings.cache_clear()
