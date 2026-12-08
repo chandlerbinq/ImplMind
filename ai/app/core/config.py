@@ -1,5 +1,6 @@
 """配置加载。变量名与仓库根目录 .env.example 保持一致；真实环境变量优先于 .env 文件。"""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -118,6 +119,18 @@ class Settings(BaseSettings):
         return value
 
 
+ENV_FILE_VARIABLE = "IMPLMIND_ENV_FILE"
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # 必填项来自环境变量
+    """读取配置：真实环境变量优先，其次是 .env 文件。
+
+    IMPLMIND_ENV_FILE 可以改变读取哪个文件；设为空串表示不读任何文件，只用环境变量。
+    默认读取仓库根目录的 .env。需要这个开关的原因：配置的读取路径固定在类定义里，子进程没法被
+    monkeypatch；不提供开关，进程级测试就会读到开发者真实的 .env 并连上真实的数据库和 Redis。
+    """
+    override = os.environ.get(ENV_FILE_VARIABLE)
+    if override is None:
+        return Settings()  # type: ignore[call-arg]  # 必填项来自环境变量
+    return Settings(_env_file=override or None)  # type: ignore[call-arg]
