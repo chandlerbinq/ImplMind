@@ -52,6 +52,10 @@ class EmbeddingClient:
             **overrides,
         )
 
+    async def aclose(self) -> None:
+        """释放底层的 HTTP 连接。长期运行的 API 进程在关闭时调用。"""
+        await self._client.close()
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """把文本列表转成向量，返回顺序与输入一致。按 batch_size 分批请求。"""
         if not texts:

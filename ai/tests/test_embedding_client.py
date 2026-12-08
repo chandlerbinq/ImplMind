@@ -179,3 +179,10 @@ def test_from_settings_uses_configuration() -> None:
         internal_token="a" * 32, embedding_api_key="sk-x", embedding_batch_size=8, _env_file=None
     )
     assert EmbeddingClient.from_settings(settings)._batch_size == 8
+
+
+async def test_aclose_releases_the_http_connection() -> None:
+    client = make_client(ok_response)
+    assert not client._client.is_closed()
+    await client.aclose()
+    assert client._client.is_closed()
