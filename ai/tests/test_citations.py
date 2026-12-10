@@ -1,6 +1,7 @@
 import pytest
 
 from app.chat.citations import build_citations, referenced_indexes
+from app.prompts.qa import NOT_FOUND_PHRASE, SYSTEM_PROMPT
 from app.retrieval.search import RetrievedChunk
 
 
@@ -78,7 +79,7 @@ def test_missing_page_and_heading_are_null() -> None:
 
 
 def test_without_any_valid_marker_all_chunks_are_cited() -> None:
-    for answer in ["资料中没有找到相关信息", "", "编造[8]"]:
+    for answer in ["没有标注的回答", "", "编造[8]"]:
         items = build_citations(answer, CHUNKS)
         assert [i["index"] for i in items] == [1, 2, 3]
 
@@ -90,3 +91,36 @@ def test_index_matches_the_position_in_the_prompt() -> None:
 
 def test_no_chunks_means_no_citations() -> None:
     assert build_citations("[1]", []) == []
+
+
+# ------------------------------------------------------------------ 回答"没找到"时不列引用
+
+
+def test_the_not_found_phrase_is_the_one_the_system_prompt_tells_the_model_to_use() -> None:
+    assert NOT_FOUND_PHRASE == "资料中没有找到相关信息"
+    assert f'"{NOT_FOUND_PHRASE}"' in SYSTEM_PROMPT.replace("{not_found}", NOT_FOUND_PHRASE)
+    assert "{not_found}" in SYSTEM_PROMPT  # 提示词引用的是常量，不是另写一份文字
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        NOT_FOUND_PHRASE,
+        f"{NOT_FOUND_PHRASE}。",
+        f"{NOT_FOUND_PHRASE}。现有资料只涉及服务安装和故障排查，没有天气信息。",
+        f"抱歉，{NOT_FOUND_PHRASE}。",
+        f"编造的编号[9]，{NOT_FOUND_PHRASE}",  # 越界标注不算有效标注
+    ],
+)
+def test_no_citations_when_the_answer_says_nothing_was_found(answer: str) -> None:
+    assert build_citations(answer, CHUNKS) == []
+
+
+def test_marked_chunks_are_still_cited_when_the_answer_also_mentions_not_found() -> None:
+    answer = f"关于端口，{NOT_FOUND_PHRASE}；但资料 2 说明了超时设置[2]。"
+    assert [i["index"] for i in build_citations(answer, CHUNKS)] == [2]
+
+
+def test_other_answers_without_markers_still_fall_back_to_all_chunks() -> None:
+    answer = "资料中没有明确说明，但通常需要先重启服务。"  # 近似但不是固定话术
+    assert [i["index"] for i in build_citations(answer, CHUNKS)] == [1, 2, 3]

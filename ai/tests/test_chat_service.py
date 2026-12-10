@@ -61,6 +61,17 @@ async def test_without_markers_all_relevant_chunks_are_cited() -> None:
     assert [i["index"] for i in events[-2].items] == [1, 2]  # 0.1 低于阈值，不在其中
 
 
+async def test_a_not_found_answer_has_no_citations_but_still_completes() -> None:
+    service, _, llm = make(
+        [chunk(1, 0.9), chunk(2, 0.8)], answer_script("资料中没有找到相关信息。")
+    )
+    events = await run(service)
+
+    assert [type(e) for e in events] == [TokenEvent, CitationsEvent, DoneEvent]
+    assert events[1] == CitationsEvent([])
+    assert llm.calls  # 这条路径调用了大模型（阈值以上有资料），只是回答"没找到"
+
+
 async def test_missing_usage_is_reported_as_none() -> None:
     service, _, _ = make([chunk(1, 0.9)], answer_script("回答", usage=None))
     done = (await run(service))[-1]

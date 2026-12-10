@@ -19,6 +19,10 @@ MAX_HISTORY_MESSAGE_CHARS = 2000
 MAX_SOURCE_FIELD_CHARS = 200
 TRUNCATION_SUFFIX = "…（已截断）"
 
+# 资料无法回答问题时，系统提示要求模型使用的固定话术。引用逻辑据此判断"这是一个没找到的回答"，
+# 不再列出引用（chat/citations.py）：提示词和引用逻辑必须引用同一个常量，不能各写一份文字
+NOT_FOUND_PHRASE = "资料中没有找到相关信息"
+
 # 回答里的引用标注：[1]、[1,2]、[1, 2]、【1】。模型的实际写法并不严格统一，所以都接受
 CITATION_MARKER = re.compile(r"[\[【]\s*(\d+(?:\s*[,，、]\s*\d+)*)\s*[\]】]")
 
@@ -27,7 +31,7 @@ SYSTEM_PROMPT = (
     '你是"实施智库"的问答助手，帮助现场实施人员根据知识库中的资料解决问题。\n'
     "\n"
     "回答规则：\n"
-    '1. 只依据"资料"中的内容回答。资料里没有答案时，明确说"资料中没有找到相关信息"，'
+    '1. 只依据"资料"中的内容回答。资料里没有答案时，明确说"{not_found}"，'
     "不要用自己的知识补充。\n"
     "2. 引用资料时，在对应句子的末尾用方括号标注资料编号，如 [1]；"
     "用到多份资料就分别标注，如 [1][2]。编号只对应本次提供的资料，不要编造编号。\n"
@@ -118,7 +122,12 @@ def build_messages(
         raise ValueError("references 不能为空")
     boundary = boundary or new_boundary()
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT.format(boundary=boundary)}]
+    messages = [
+        {
+            "role": "system",
+            "content": SYSTEM_PROMPT.format(boundary=boundary, not_found=NOT_FOUND_PHRASE),
+        }
+    ]
     for item in history:
         if item.role not in ("user", "assistant"):
             raise ValueError(f"历史消息的 role 只能是 user 或 assistant：{item.role!r}")
