@@ -15,62 +15,10 @@ from app.chat.service import (
 from app.llm.chat import TokenDelta, Usage
 from app.llm.errors import EmbeddingError, LlmError, LlmTimeoutError
 from app.prompts.qa import HistoryMessage
-from app.retrieval.search import RetrievedChunk
+from tests.fakes import CHUNK_TEXT, FakeLlm, FakeRetrieval, answer_script, chunk
 
 QUERY = "如何安装客户端-ZX9Q-查询"
-SECRET = "资料正文-ZX9Q-机密"
-
-
-def chunk(n: int, score: float, **kwargs) -> RetrievedChunk:
-    base = dict(
-        chunk_id=100 + n,
-        doc_id=10 + n,
-        doc_name=f"文档{n}.pdf",
-        content=f"{SECRET}{n}",
-        heading_path=f"标题{n}",
-        page_no=n,
-        score=score,
-    )
-    return RetrievedChunk(**{**base, **kwargs})
-
-
-class FakeRetrieval:
-    def __init__(self, chunks=(), error: Exception | None = None) -> None:
-        self._chunks = list(chunks)
-        self._error = error
-        self.calls: list[tuple] = []
-
-    async def retrieve(self, query, kb_ids):
-        self.calls.append((query, list(kb_ids)))
-        if self._error:
-            raise self._error
-        return list(self._chunks)
-
-
-class FakeLlm:
-    """按脚本产出事件；脚本里的异常会在对应位置抛出。记录收到的消息，以及流是否被关闭。"""
-
-    def __init__(self, script) -> None:
-        self._script = list(script)
-        self.calls: list[list[dict]] = []
-        self.closed = False
-
-    async def stream(self, messages):
-        self.calls.append(messages)
-        try:
-            for item in self._script:
-                if isinstance(item, BaseException):
-                    raise item
-                yield item
-        finally:
-            self.closed = True
-
-
-DEFAULT_USAGE = Usage(120, 30)
-
-
-def answer_script(*texts: str, usage: Usage | None = DEFAULT_USAGE):
-    return [*(TokenDelta(t) for t in texts), *([usage] if usage else [])]
+SECRET = CHUNK_TEXT
 
 
 async def run(service: ChatService, *, query=QUERY, kb_ids=(1,), history=()):

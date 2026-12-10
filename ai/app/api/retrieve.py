@@ -5,17 +5,15 @@ kbIds 缺失是错误，不是"全部"；空数组是合法的"没有可访问�
 """
 
 import logging
-import re
-from typing import Annotated, Any
+from typing import Any
 
 import psycopg
 from fastapi import APIRouter, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from app.api.schemas import KbIdList, QueryText
 from app.core.config import MAX_TOP_K
 from app.llm.errors import EmbeddingError
 from app.retrieval.service import RetrievalService
@@ -24,42 +22,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
-MAX_QUERY_LENGTH = 2000
-MAX_KB_IDS = 200
-_MAX_BIGINT = 2**63 - 1  # chunk.kb_id 的列类型是 bigint
-_DIGITS = re.compile(r"[1-9][0-9]{0,18}")  # 只接受 ASCII 数字，不接受前导 0、符号、空白、全角数字
-
-
-def _parse_kb_ids(value: Any) -> list[int]:
-    # 校验函数里的错误信息不能包含取值本身：422 响应和日志都不应回显请求内容
-    if not isinstance(value, list):
-        raise ValueError("kbIds 必须是数组")
-    if len(value) > MAX_KB_IDS:
-        raise ValueError(f"kbIds 最多 {MAX_KB_IDS} 个")
-    parsed: dict[int, None] = {}  # 用 dict 去重并保持顺序
-    for item in value:
-        if isinstance(item, bool):  # bool 是 int 的子类，True 不能被当作 1
-            raise ValueError("kbIds 的元素必须是正整数或纯数字字符串")
-        if isinstance(item, int):
-            number = item
-        elif isinstance(item, str) and _DIGITS.fullmatch(item):
-            number = int(item)
-        else:
-            raise ValueError("kbIds 的元素必须是正整数或纯数字字符串")
-        if not 1 <= number <= _MAX_BIGINT:
-            raise ValueError("kbIds 的元素超出范围")
-        parsed[number] = None
-    return list(parsed)
-
 
 class RetrieveRequest(BaseModel):
     # forbid：字段名拼错（如 kbid）应当立刻失败，而不是被忽略后走默认值
     model_config = ConfigDict(extra="forbid", strict=True, alias_generator=to_camel)
 
-    query: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)
-    ]
-    kb_ids: Annotated[list[int], BeforeValidator(_parse_kb_ids)]
+    query: QueryText
+    kb_ids: KbIdList
     top_k: int | None = Field(default=None, ge=1, le=MAX_TOP_K)
 
 
@@ -77,23 +46,6 @@ class ChunkOut(BaseModel):
 
 class RetrieveResponse(BaseModel):
     chunks: list[ChunkOut]
-
-
-def sanitized_validation_response(exc: RequestValidationError) -> JSONResponse:
-    """422 响应：只说明哪个字段、为什么不合法，不回显请求里的任何值。
-
-    FastAPI 默认会带上 `input`（原始取值）和 `ctx`（可能包含异常对象），这里全部去掉。
-    字段名来自接口定义；调用方多传的未知字段，其名字也不回显。
-    """
-    errors = []
-    for error in exc.errors():
-        loc = list(error["loc"])
-        if error["type"] == "extra_forbidden":
-            loc = loc[:-1]
-        errors.append({"loc": loc, "msg": error["msg"], "type": error["type"]})
-    return JSONResponse(
-        status_code=422, content=jsonable_encoder({"detail": "invalid request", "errors": errors})
-    )
 
 
 @router.post("/retrieve", response_model=RetrieveResponse)

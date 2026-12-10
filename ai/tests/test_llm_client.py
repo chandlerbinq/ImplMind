@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 
+import anyio
 import httpx
 import pytest
 
@@ -277,3 +278,62 @@ async def test_aclose_releases_the_http_connection() -> None:
     assert not client._client.is_closed()
     await client.aclose()
     assert client._client.is_closed()
+
+
+# ------------------------------------------------------------------ 真实的 HTTP 连接
+
+
+async def test_real_connection_is_closed_when_an_anyio_scope_cancels_the_consumer() -> None:
+    """用真实的 httpx 和本地 TCP 服务验证：客户端断开（Starlette 用 anyio 的取消范围取消响应任务）
+    时，到大模型的连接真的被关闭，服务器端能看到连接断开，而不是模型继续生成。
+
+    取消范围的取消是"电平触发"的，清理代码里的 await 会再次被取消；这个测试确认真实的 httpx/httpcore
+    在这种情况下仍然关闭了连接（MockTransport 无法验证这一点）。"""
+    server_saw_close = asyncio.Event()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = int(
+            next(
+                line.split(b":")[1]
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"content-length")
+            )
+        )
+        await reader.readexactly(length)
+        payload = content_chunk("甲")
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n"
+            + f"{len(payload):x}\r\n".encode()
+            + payload
+            + b"\r\n"
+        )
+        await writer.drain()
+        # 之后模型"停住"。客户端关闭连接时，读取会返回 EOF
+        if await reader.read(1) == b"":
+            server_saw_close.set()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = LlmClient(
+        base_url=f"http://127.0.0.1:{port}/v1", api_key="sk-test-key", model="test-model"
+    )
+    try:
+        got: list[str] = []
+
+        async def consume() -> None:
+            async for event in client.stream(MESSAGES):
+                if isinstance(event, TokenDelta):
+                    got.append(event.text)
+
+        with anyio.move_on_after(0.5):
+            await consume()
+
+        assert got == ["甲"]  # 取消发生在收到第一个片段之后
+        await asyncio.wait_for(server_saw_close.wait(), timeout=3)
+    finally:
+        await client.aclose()
+        server.close()
+        await server.wait_closed()
