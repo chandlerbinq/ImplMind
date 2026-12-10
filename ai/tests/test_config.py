@@ -177,3 +177,18 @@ def test_retrieval_settings_out_of_range_fail_at_startup(field: str, value: int)
 )
 def test_retrieval_settings_boundaries_are_accepted(field: str, value: int) -> None:
     assert getattr(make(internal_token="a" * 32, **{field: value}), field) == value
+
+
+def test_relevance_threshold_default_matches_env_example() -> None:
+    assert make(internal_token="a" * 32).relevance_threshold == 0.3
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01, float("nan"), float("inf"), -1])
+def test_relevance_threshold_out_of_range_fails_at_startup(value: float) -> None:
+    with pytest.raises(ValidationError):
+        make(internal_token="a" * 32, relevance_threshold=value)
+
+
+@pytest.mark.parametrize("value", [0, 0.0, 0.55, 1, 1.0])
+def test_relevance_threshold_boundaries_are_accepted(value: float) -> None:
+    assert make(internal_token="a" * 32, relevance_threshold=value).relevance_threshold == value

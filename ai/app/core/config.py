@@ -83,6 +83,17 @@ class Settings(BaseSettings):
     # 向量检索（ARCHITECTURE.md 第 6 节）
     retrieve_top_k: int = 5  # /internal/retrieve 未指定 topK 时的默认值
     hnsw_ef_search: int = 100  # HNSW 查询时的候选队列长度：越大召回越高、越慢
+    # 问答时只有余弦相似度不低于该值的切片进入提示词；一个都没有就不调用大模型。
+    # 0.3 是起点，第 7 步用真实文档和评测集校准（见 docs/eval/）
+    relevance_threshold: float = 0.3
+
+    @field_validator("relevance_threshold")
+    @classmethod
+    def _threshold_in_range(cls, value: float) -> float:
+        # 不接受 nan（比较永远为假）和范围之外的值。0 表示几乎不过滤，1 表示只接受完全相同的向量
+        if not 0 <= value <= 1:
+            raise ValueError("RELEVANCE_THRESHOLD 必须在 0 到 1 之间")
+        return value
 
     @field_validator("retrieve_top_k")
     @classmethod
