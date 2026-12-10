@@ -196,6 +196,8 @@ async def test_without_iterative_scan_the_same_query_comes_up_short(
     """对照：不开 iterative_scan，同样的数据和查询返回不足 top_k。证明上一个测试确实依赖它。"""
     params = {"q": Vector(query_near(corpus, 3)), "kb_ids": [corpus.sparse_kb], "top_k": TOP_K}
     async with hnsw_pool.connection() as conn, conn.transaction():
+        # 显式关闭：pgvector 的默认值随版本变化（较新的镜像默认是 strict_order），不能依赖默认值
+        await conn.execute("SELECT set_config('hnsw.iterative_scan', 'off', true)")
         await conn.execute("SELECT set_config('hnsw.ef_search', '100', true)")
         rows = await (await conn.execute(SEARCH_SQL, params)).fetchall()
     assert len(rows) < TOP_K

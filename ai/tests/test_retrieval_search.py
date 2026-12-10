@@ -234,22 +234,24 @@ async def test_query_runs_in_a_read_only_transaction_with_the_configured_setting
     assert probe.content == "relaxed_order|321|4567ms"
 
 
-async def test_settings_do_not_leak_into_the_pooled_connection(
-    pg_settings: Settings,
-) -> None:
+async def test_settings_do_not_leak_into_the_pooled_connection(pg_settings: Settings) -> None:
     one = await create_pool(pg_settings, min_size=1, max_size=1)  # 只有一个连接，必然复用
+    show = (
+        "SELECT current_setting('hnsw.iterative_scan'), current_setting('hnsw.ef_search'), "
+        "current_setting('statement_timeout'), current_setting('transaction_read_only')"
+    )
     try:
         s = await ready_doc(one)
         await add_chunk(one, doc_id=s.doc_id, kb_id=s.kb_id, vector=QUERY)
+        # 以搜索之前的值为基准，而不是写死默认值：pgvector 的默认值随版本会变
+        before = await fetch_one(one, show)
         await VectorSearch(one, ef_search=777, statement_timeout_ms=1234).search(
             QUERY, [s.kb_id], top_k=1
         )
-        row = await fetch_one(
-            one,
-            "SELECT current_setting('hnsw.iterative_scan'), current_setting('hnsw.ef_search'), "
-            "current_setting('statement_timeout'), current_setting('transaction_read_only')",
-        )
-        assert row == ("off", "40", "0", "off")  # pgvector 与 PostgreSQL 的默认值
+        after = await fetch_one(one, show)
+        assert after == before
+        assert after[1:] != ("777", "1234ms", "on")  # 基准值本身不是我们设置过的值，对比才有意义
+        assert after[0] != "relaxed_order"
     finally:
         await one.close()
 
