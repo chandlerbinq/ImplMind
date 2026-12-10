@@ -270,3 +270,10 @@ def test_from_settings_uses_configured_timeouts() -> None:
         )
     )
     assert (client._total_timeout, client._first_token_timeout) == (42, 7)
+
+
+async def test_aclose_releases_the_http_connection() -> None:
+    client = make_client([(0, DONE)])
+    assert not client._client.is_closed()
+    await client.aclose()
+    assert client._client.is_closed()

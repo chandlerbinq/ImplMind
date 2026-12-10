@@ -72,6 +72,10 @@ class LlmClient:
             **overrides,
         )
 
+    async def aclose(self) -> None:
+        """释放底层的 HTTP 连接。长期运行的 API 进程在关闭时调用。"""
+        await self._client.close()
+
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[LlmEvent]:
         """流式生成。依次产出 TokenDelta，最后（如果接口返回了）产出一条 Usage。
 
