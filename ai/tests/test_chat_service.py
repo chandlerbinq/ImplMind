@@ -293,7 +293,7 @@ async def test_completion_log_has_numbers_but_no_text(caplog: pytest.LogCaptureF
         "最高分 0.900",
         "引用 1 条",
         "120/30",
-        "qa-v1",
+        "qa-v2",
     ):
         assert fragment in line, line
     for secret in (QUERY, SECRET, "回答内容-ZX9Q"):
