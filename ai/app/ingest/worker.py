@@ -187,11 +187,7 @@ class IngestWorker:
             return handled
 
         # 只有"等待新消息"这一步可以被 stop() 打断；handle() 不在被取消的范围内
-        self._reading = asyncio.ensure_future(
-            self._redis.xreadgroup(
-                self._group, self._consumer, {self._stream: ">"}, count=1, block=READ_BLOCK_MS
-            )
-        )
+        self._reading = asyncio.ensure_future(self._read_new())
         try:
             response = await self._reading
         except asyncio.CancelledError:
@@ -208,6 +204,18 @@ class IngestWorker:
                 await self.handle(entry_id, fields)
                 handled += 1
         return handled
+
+    async def _read_new(self):
+        """阻塞等待新消息。单独成一个协程，是为了让 Redis 命令的协程在任务**开始执行之后**才被创建。
+
+        redis-py 的 xreadgroup() 调用时就会创建内部的 execute_command 协程。如果把它直接交给
+        ensure_future，SIGTERM 恰好落在"任务已创建、第一步还没执行"的间隙时，取消一个没开始的
+        任务，内部协程永远不会被 await，退出时出现 RuntimeWarning
+        （回归测试：tests/test_ingest_worker_redis.py）。
+        """
+        return await self._redis.xreadgroup(
+            self._group, self._consumer, {self._stream: ">"}, count=1, block=READ_BLOCK_MS
+        )
 
     async def _process_own_pending(self) -> int:
         """处理本消费者已经投递但还没确认的消息（起点 "0" 读的就是它们）。

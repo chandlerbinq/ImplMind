@@ -5,6 +5,7 @@
 
 import asyncio
 import hashlib
+import time
 from pathlib import Path
 
 import pytest
@@ -598,3 +599,28 @@ async def test_stop_does_not_interrupt_a_message_being_processed(env) -> None:
 
     assert await status(env, s) == "SUCCEEDED"  # 这条消息被完整处理，没有被打断
     assert await pending_count(env) == 0
+
+
+async def test_stop_before_the_read_task_starts_leaves_no_unawaited_coroutine(env) -> None:
+    """SIGTERM 恰好落在"读取任务已创建、尚未开始执行"的间隙里（redis-py 的 xreadgroup 返回的是
+    一个包装协程，里面已经创建了内层的 execute_command 协程）：取消一个没开始的任务，
+    内层协程永远没有被 await，退出时出现 RuntimeWarning（真实进程里约 15% 的概率）。"""
+    import gc
+    import warnings
+
+    worker = env.make_worker()
+    await worker.ensure_group()
+    worker._last_reclaim = time.monotonic()  # 跳过回收：run_once 在第一个 await 之前就创建读取任务
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        task = asyncio.create_task(worker.run_once())
+        await asyncio.sleep(0)  # run_once 执行到 await：读取任务已创建，但第一步还排在队列里
+        assert worker._reading is not None
+        assert not worker._reading.done()
+        worker.stop()  # 此刻取消的是一个还没开始的任务
+        assert await task == 0
+        gc.collect()
+
+    unawaited = [str(w.message) for w in caught if "never awaited" in str(w.message)]
+    assert unawaited == []
