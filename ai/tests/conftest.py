@@ -52,7 +52,9 @@ MIGRATION_DIR = (
     / "db"
     / "migration"
 )
-PG_IMAGE = "pgvector/pgvector:pg18"  # 与 deploy/docker-compose.yml 一致
+PG_IMAGE = (
+    "pgvector/pgvector:0.8.7-pg18"  # 与 deploy/docker-compose.yml 一致，由 test_image_pins.py 校验
+)
 REDIS_IMAGE = "redis:7-alpine"
 PG_USER, PG_PASSWORD, PG_DB = "test", "test-only-password", "implmind"
 # 与 deploy/docker-compose.yml 一致：生产的 Redis 带 --requirepass，测试走同样的认证路径

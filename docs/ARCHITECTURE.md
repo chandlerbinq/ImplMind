@@ -83,7 +83,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 大模型 | DeepSeek 或通义（OpenAI 兼容），型号写在配置中 | |
 | Embedding | bge-m3（1024 维），通过 API 调用 | **维度固定 1024**，换模型需重建索引 |
 | Rerank | bge-reranker-v2-m3，通过 API 调用（M4） | |
-| 数据库 | PostgreSQL 18 + pgvector（镜像 `pgvector/pgvector:pg18`） | HNSW 索引 |
+| 数据库 | PostgreSQL 18 + pgvector（镜像 `pgvector/pgvector:0.8.7-pg18`，固定版本） | HNSW 索引 |
 | 缓存/队列 | Redis（Stream 作任务队列） | |
 | 文件存储 | 本地卷 + `StorageService` 接口 | 可替换为 S3 兼容存储 |
 | 监控 | Spring Actuator + Micrometer、prometheus-fastapi-instrumentator、Prometheus、Grafana | |
