@@ -495,7 +495,7 @@ LIMIT :top_k;
   - P95 首 token 时间：从收到问题计时，含向量化、查库和大模型首 token；每题重复回答 3 次取样本，P95 用最近秩法。
 - 相关度阈值校准：评测输出各候选阈值下"有答案问题的达标比例"和"没有答案问题被直接拒答的比例"，推荐值是在含证据的切片达标比例 ≥ 90% 前提下的最高阈值。评测集很小时推荐值会过拟合，最终取值要结合分数分布判断（M1 的取值过程见 ADR 0008）。
 - 报告：汇总指标和按编号的逐题结果写入 `docs/eval/` 下的 Markdown 报告（不含问题、回答、文档名和原文片段）；详细内容只写在本机的结果目录（权限 600）。M1 不写 `eval_run` 表（该表由 Java 管理），推迟到 M4。
-- 运行：先用 `ai/devtools/ingest_docs.py` 把文档入库到独立的评测库，再运行 `ai/eval/run_eval.py`。
+- 运行：先用 `ai/devtools/ingest_docs.py` 把文档入库到独立的评测库，再运行 `ai/eval/run_eval.py`。入库工具必须指定 `--database`（它会写入用户、知识库、文档和任务，不能默认写业务库），并默认使用独立的 Stream `<INGEST_STREAM>:devtools`，不会读到生产 Worker 的消息，也不会让生产 Worker 读到它的消息。
 
 ### 12.3 代码审查与流程
 - 仓库：https://github.com/chandlerbinq/ImplMind （默认分支 `main`）
