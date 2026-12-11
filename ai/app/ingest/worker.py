@@ -285,8 +285,7 @@ class IngestWorker:
         for _ in range(self._max_attempts):
             task = await self._repo.claim_task(message.task_id, self._max_attempts)
             if task is None:
-                logger.info("任务已完成或次数用尽，跳过")
-                return True
+                return await self._close_out(message.task_id)
 
             try:
                 logger.info("开始处理 action=%s 第 %d 次", task.action, task.attempts)
@@ -313,6 +312,24 @@ class IngestWorker:
         # 循环正常结束说明认领一直成功但没有走到终态，不应该发生
         logger.error("重试循环结束但任务没有到达终态")
         return False
+
+    async def _close_out(self, task_id: int) -> bool:
+        """认领不到任务：已经完成，或次数用尽。次数用尽却还停在 PROCESSING 的要收尾（5.6）。
+
+        收尾时数据库出错则不确认消息，留给下一次回收。
+        """
+        try:
+            closed = await self._repo.fail_exhausted(
+                task_id, self._max_attempts, self._reclaim_min_idle_ms / 1000
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("收尾次数用尽的任务时出错，保留消息等待重新认领")
+            return False
+        if closed:
+            logger.error("任务处理多次中断，次数已用尽，标记为失败")
+        else:
+            logger.info("任务已完成或次数用尽，跳过")
+        return True
 
     async def _give_up(self, task: TaskInfo, error: str) -> bool:
         """把任务（以及 index/reindex 的文档）标记为 FAILED。写失败状态本身出错时不确认消息。"""

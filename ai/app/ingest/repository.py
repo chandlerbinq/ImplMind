@@ -58,6 +58,9 @@ class ChunkRow:
     tokens: str  # jieba 分词后以空格连接，写入 tsv
 
 
+EXHAUSTED_ERROR = "处理多次中断，已放弃"
+
+
 def _truncate(message: str) -> str:
     return message if len(message) <= MAX_ERROR_LENGTH else message[: MAX_ERROR_LENGTH - 1] + "…"
 
@@ -204,6 +207,34 @@ class IngestRepository:
                     "WHERE id = %s AND status = 'PROCESSING'",
                     (message, doc_id),
                 )
+
+    async def fail_exhausted(self, task_id: int, max_attempts: int, stale_after_s: float) -> bool:
+        """收尾一个次数用尽、却停在 PROCESSING 的任务（5.6"次数耗尽后的收尾"）。
+
+        次数在处理之前就累加，所以处理中途崩溃、或写 FAILED 状态时数据库不可用，都会留下这样的任务：
+        再也认领不到，文档也永远停在 PROCESSING。只收尾超过 stale_after_s 没有更新的任务，
+        更新过的可能仍在处理（比如补偿投递产生的重复消息）。任务和文档在同一个事务里改。
+        返回是否做了收尾。
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE ingest_task SET status = 'FAILED', finished_at = now(), error_msg = %s "
+                "WHERE id = %s AND status = 'PROCESSING' AND attempts >= %s "
+                "AND updated_at < now() - make_interval(secs => %s) "
+                "RETURNING doc_id, action",
+                (EXHAUSTED_ERROR, task_id, max_attempts, stale_after_s),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return False
+            doc_id, action = row
+            if doc_id is not None and action in ("index", "reindex"):
+                await conn.execute(
+                    "UPDATE document SET status = 'FAILED', error_msg = %s "
+                    "WHERE id = %s AND status = 'PROCESSING'",
+                    (EXHAUSTED_ERROR, doc_id),
+                )
+        return True
 
     @staticmethod
     async def _finish_task(conn, task_id: int, status: str, error_msg: str | None) -> None:

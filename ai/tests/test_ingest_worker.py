@@ -12,7 +12,7 @@ import pytest
 from app.core.config import Settings
 from app.ingest.repository import IngestRepository
 from app.ingest.worker import IngestWorker, parse_message
-from tests.db_helpers import fetch_all, fetch_one, insert_task, seed
+from tests.db_helpers import fetch_all, fetch_one, insert_task, make_task_stale, seed
 from tests.fakes import FakeEmbedder, vector_for
 
 MD = (
@@ -389,13 +389,118 @@ async def test_delete_kb_removes_every_chunk_of_the_kb_and_only_that_kb(env) -> 
 # ===========================================================================
 
 
-async def test_task_with_exhausted_attempts_is_skipped_and_acked(env) -> None:
-    # 崩溃重启反复处理同一个任务时，次数用尽后不再处理，也不留在待处理列表里
-    s, path, digest = await seed_indexable(env, task_status="PROCESSING", attempts=3)
+async def make_stale(env, task_id: int, seconds: float = 3600) -> None:
+    await make_task_stale(env.pool, task_id, seconds)
+
+
+async def test_a_recently_updated_exhausted_task_is_left_alone_and_acked(env) -> None:
+    # 次数用尽、但刚刚还有更新：可能仍在处理（比如补偿投递产生的重复消息），不能动它
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
     await env.worker.handle("10-0", fields(s, path, digest))
     assert env.embedder.calls == []
     assert (await task_row(env, s.task_id))[:2] == ("PROCESSING", 3)  # 没被改动
+    assert (await doc_row(env, s.doc_id))[0] == "PROCESSING"
     assert env.redis.acked == ["10-0"]
+
+
+async def test_a_stale_exhausted_index_task_is_failed_together_with_its_document(env) -> None:
+    # 第 3 次处理中途崩溃：任务和文档都停在 PROCESSING，再也认领不到。收尾后可以重新入库
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest))
+    assert env.embedder.calls == []  # 没有再处理
+    status, attempts, error = await task_row(env, s.task_id)
+    assert (status, attempts, error) == ("FAILED", 3, "处理多次中断，已放弃")
+    assert (await doc_row(env, s.doc_id))[::2] == ("FAILED", "处理多次中断，已放弃")
+    assert (await fetch_one(env.pool, "SELECT finished_at FROM ingest_task WHERE id=%s",
+                            (s.task_id,)))[0] is not None  # fmt: skip
+    assert env.redis.acked == ["10-0"]
+
+
+async def test_a_stale_exhausted_reindex_task_fails_its_document_too(env) -> None:
+    s, path, digest = await seed_indexable(
+        env, action="reindex", task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest, action="reindex"))
+    assert (await task_row(env, s.task_id))[0] == "FAILED"
+    assert (await doc_row(env, s.doc_id))[0] == "FAILED"
+
+
+async def test_closing_out_does_not_touch_a_document_that_is_not_processing(env) -> None:
+    # 文档已经是 READY（比如重新入库前的旧状态）：只收尾任务，不改文档
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=3, doc_status="READY"
+    )
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[0] == "FAILED"
+    assert (await doc_row(env, s.doc_id))[0] == "READY"
+
+
+async def test_closing_out_a_delete_task_does_not_touch_the_document(env) -> None:
+    s, path, digest = await seed_indexable(
+        env, action="delete_doc", task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest, action="delete_doc"))
+    assert (await task_row(env, s.task_id))[0] == "FAILED"
+    assert (await doc_row(env, s.doc_id))[0] == "PROCESSING"
+
+
+@pytest.mark.parametrize("final", ["SUCCEEDED", "FAILED"])
+async def test_a_finished_task_is_never_closed_out_again(env, final: str) -> None:
+    s, path, digest = await seed_indexable(env, task_status=final, attempts=3, doc_status="READY")
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[:2] == (final, 3)
+    assert env.redis.acked == ["10-0"]
+
+
+async def test_a_stale_task_with_attempts_left_is_processed_not_closed_out(env) -> None:
+    # 第 2 次处理崩溃后重新投递：还有一次机会，照常处理
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=2, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id)
+    await env.worker.handle("10-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[:2] == ("SUCCEEDED", 3)
+    assert (await doc_row(env, s.doc_id))[0] == "READY"
+
+
+async def test_the_message_stays_pending_when_closing_out_fails(env) -> None:
+    # 收尾时数据库不可用：不确认消息，等下一次回收
+    class BrokenRepo(IngestRepository):
+        async def fail_exhausted(self, task_id, max_attempts, stale_after_s):
+            raise ConnectionError("数据库不可用")
+
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id)
+    worker = env.make_worker(repository=BrokenRepo(env.pool))
+    await worker.handle("10-0", fields(s, path, digest))
+    assert env.redis.acked == []
+    assert (await task_row(env, s.task_id))[0] == "PROCESSING"
+    # 数据库恢复后，再次投递即可收尾
+    await env.worker.handle("10-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[0] == "FAILED"
+    assert env.redis.acked == ["10-0"]
+
+
+async def test_the_staleness_window_follows_the_reclaim_idle_time(env) -> None:
+    s, path, digest = await seed_indexable(
+        env, task_status="PROCESSING", attempts=3, doc_status="PROCESSING"
+    )
+    await make_stale(env, s.task_id, seconds=120)
+    await env.make_worker(reclaim_min_idle_ms=300_000).handle("1-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[0] == "PROCESSING"  # 2 分钟 < 5 分钟
+    await env.make_worker(reclaim_min_idle_ms=60_000).handle("2-0", fields(s, path, digest))
+    assert (await task_row(env, s.task_id))[0] == "FAILED"  # 2 分钟 > 1 分钟
 
 
 async def test_stale_message_for_unknown_task_is_acked_and_ignored(env) -> None:

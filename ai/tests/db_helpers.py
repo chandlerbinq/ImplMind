@@ -155,3 +155,14 @@ async def add_chunk(
             (doc_id, kb_id, index, content, heading_path, page_no, len(content), Vector(vector)),
         )
         return (await cur.fetchone())[0]
+
+
+async def make_task_stale(pool: AsyncConnectionPool, task_id: int, seconds: float = 3600) -> None:
+    """把任务的 updated_at 改到 seconds 秒之前。触发器每次更新都会刷新它，所以先停用。"""
+    async with pool.connection() as conn:
+        await conn.execute("ALTER TABLE ingest_task DISABLE TRIGGER USER")
+        await conn.execute(
+            "UPDATE ingest_task SET updated_at = now() - make_interval(secs => %s) WHERE id = %s",
+            (seconds, task_id),
+        )
+        await conn.execute("ALTER TABLE ingest_task ENABLE TRIGGER USER")

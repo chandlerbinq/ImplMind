@@ -8,7 +8,7 @@ import pytest
 
 from app.ingest.chunker import Chunk
 from app.ingest.repository import ChunkRow, IngestRepository
-from tests.db_helpers import fetch_all, fetch_one, insert_task, seed
+from tests.db_helpers import fetch_all, fetch_one, insert_task, make_task_stale, seed
 
 VEC = [0.5] + [0.0] * 1023
 
@@ -391,6 +391,42 @@ async def test_fail_marks_task_and_processing_document_failed(pool, repo) -> Non
     assert (
         await fetch_one(pool, "SELECT status, error_msg FROM document WHERE id=%s", (s.doc_id,))
     ) == ("FAILED", "向量化服务不可用")
+
+
+async def test_fail_exhausted_reports_whether_it_closed_the_task_out(pool, repo) -> None:
+    s = await seed(pool, task_status="PROCESSING", attempts=3, doc_status="PROCESSING")
+    # 刚更新过：可能仍在处理，不动
+    assert await repo.fail_exhausted(s.task_id, 3, 600) is False
+    assert (await fetch_one(pool, "SELECT status FROM ingest_task WHERE id=%s", (s.task_id,)))[
+        0
+    ] == "PROCESSING"
+    await make_task_stale(pool, s.task_id, seconds=3600)
+    # 次数还没用尽：不动
+    assert await repo.fail_exhausted(s.task_id, 4, 600) is False
+    # 距离上次更新不到所给的时间：不动
+    assert await repo.fail_exhausted(s.task_id, 3, 7200) is False
+    assert await repo.fail_exhausted(s.task_id, 3, 600) is True
+    # 已经收尾：再调用什么也不做
+    assert await repo.fail_exhausted(s.task_id, 3, 600) is False
+
+
+async def test_fail_exhausted_closes_the_task_and_document_in_one_go(pool, repo) -> None:
+    s = await seed(pool, task_status="PROCESSING", attempts=3, doc_status="PROCESSING")
+    await make_task_stale(pool, s.task_id)
+    assert await repo.fail_exhausted(s.task_id, 3, 600)
+    task = await fetch_one(
+        pool, "SELECT status, error_msg, finished_at FROM ingest_task WHERE id=%s", (s.task_id,)
+    )
+    doc = await fetch_one(pool, "SELECT status, error_msg FROM document WHERE id=%s", (s.doc_id,))
+    assert task[0] == "FAILED" and task[1] == "处理多次中断，已放弃" and task[2] is not None
+    assert doc == ("FAILED", "处理多次中断，已放弃")
+
+
+async def test_fail_exhausted_ignores_unknown_and_pending_tasks(pool, repo) -> None:
+    assert await repo.fail_exhausted(999_999, 3, 0) is False
+    s = await seed(pool, task_status="PENDING", attempts=0)
+    await make_task_stale(pool, s.task_id)
+    assert await repo.fail_exhausted(s.task_id, 3, 0) is False
 
 
 async def test_fail_does_not_touch_a_document_that_is_not_processing(pool, repo) -> None:
