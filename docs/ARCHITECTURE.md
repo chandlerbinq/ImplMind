@@ -270,6 +270,7 @@ data: {"code": 50002, "message": "模型调用失败"}
 - **幂等**：`index`/`reindex` 在同一事务内删旧 chunk 再写新 chunk；删除类任务重复执行无副作用。
 - **崩溃恢复**：Worker 启动时及每分钟用 `XAUTOCLAIM` 回收超过 10 分钟未确认的消息。
 - **防重复消费**：Worker 先执行条件更新 `UPDATE ingest_task SET status='PROCESSING', attempts=attempts+1 WHERE id=:taskId AND status IN ('PENDING','PROCESSING') AND attempts < :max`，影响行数为 0 则直接 `XACK` 跳过。
+- **次数耗尽后的收尾**：条件更新影响行数为 0 时，如果任务仍是 `PROCESSING`、`attempts >= :max`，并且超过 10 分钟（与 `XAUTOCLAIM` 的空闲时间相同）没有被更新，说明上一次处理中途崩溃，或写 `FAILED` 状态时数据库不可用。此时 Worker 把任务置 `FAILED`（`error_msg` 写"处理多次中断，已放弃"），`index`/`reindex` 的文档若仍是 `PROCESSING` 也置 `FAILED`，再 `XACK`；否则文档永远停在 `PROCESSING`，重新入库和删除都返回 40902（5.7）。10 分钟内有更新的任务不动，它可能仍在处理（例如补偿投递产生的重复消息）。收尾时数据库出错则不 `XACK`，等待下一次回收。
 - **补偿投递**：Java 在事务提交后才 `XADD`，成功后写 `ingest_task.published_at`。定时任务每 5 分钟扫描 `published_at IS NULL` 且创建超过 1 分钟的任务重新投递（简化版 Outbox）。
 
 ### 5.7 文档状态机
@@ -627,6 +628,7 @@ LIMIT :top_k;
 - 问答：相关度阈值只保留达标切片；提示词注入防护的具体做法（7.3）。
 - 切分：PDF 噪声清洗（7.2）。
 - 问答：`RELEVANCE_THRESHOLD` 默认值由 0.3 改为 0.45（7.3，`.env.example`）。
+- 入库：补充"次数耗尽后的收尾"（5.6）：崩溃或写失败状态出错后，任务和文档不再永久停在 `PROCESSING`。
 - 评测：数据放在仓库外；评测集字段改为 `sources, evidence, key_points`；召回率并列文档级和证据级；忠实度只核对引用片段；增加拒答正确率；定义首 token 的计时口径和 P95 算法；增加阈值校准；M1 不写 `eval_run` 表（12.2、10.3）。
 
 ### v1.2（M0 实现同步，见 `docs/adr/0003-m0-implementation-conventions.md`）
