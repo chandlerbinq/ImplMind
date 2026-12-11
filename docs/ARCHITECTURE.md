@@ -365,6 +365,7 @@ LIMIT :top_k;
 - 段落超过 600 字再按句子边界切分，相邻块重叠 100 字；
 - 每个 chunk 开头拼接标题路径，如 `部署手册 > 3. 安装 > 3.2 数据库配置`；
 - 参数写在配置中，M4 评测对比不同取值。
+- **PDF 噪声清洗**（M1，见 `docs/adr/0007-pdf-noise-cleaning.md`）：在识别标题和切分之前，删除对检索没有价值、还会稀释向量的内容：重复的页眉页脚和页码、目录页、封面页、封面与末页的版权声明和联系方式、只有图片文件名的行、只有符号的行。规则通用、不依赖具体文档；表格结构和 Word、Markdown 不做处理。`INGEST_CLEAN_NOISE`（默认开启）可关闭，评测对比开关两种状态。清洗会删掉过多内容（超过一半）时放弃清洗并告警。
 
 ### 7.3 问答
 1. Java：校验会话归属 → 取会话创建时保存的 `kb_ids`，与用户**当前**可访问的知识库求交集（为空则 40301；权限被收回的库自动排除）→ 限流（每用户每分钟 20 次）→ 保存 user 消息 → 调用 `/internal/chat`。如需换知识库范围，新建会话。
@@ -613,11 +614,12 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`）
+### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`）
 - 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
 - 检索 SQL：增加 `d.kb_id = c.kb_id`、`knowledge_base.deleted = false`，用 `set_config` 代替 `SET LOCAL`，说明排序约束（第 6 节）。
 - 内部接口：明确 `/internal/chat` 的参数、错误处理、无相关内容短路、引用规则，SSE `citations` 始终发送、`done.messageId` 为 `null`（5.4、5.5）。
 - 问答：相关度阈值只保留达标切片；提示词注入防护的具体做法（7.3）。
+- 切分：PDF 噪声清洗（7.2）。
 
 ### v1.2（M0 实现同步，见 `docs/adr/0003-m0-implementation-conventions.md`）
 - 错误码：新增 40400、40500、40600、41501、50000，明确未列出的框架层错误按 `状态码 × 100` 生成；错误响应不回显用户输入（5.2）。
