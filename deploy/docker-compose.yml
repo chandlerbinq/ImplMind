@@ -16,7 +16,7 @@
 name: implmind
 
 x-postgres: &postgres
-  image: pgvector/pgvector:pg18
+  image: pgvector/pgvector:0.8.7-pg18
   container_name: implmind-postgres
   restart: unless-stopped
   environment:

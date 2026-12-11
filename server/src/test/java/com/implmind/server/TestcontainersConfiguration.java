@@ -15,7 +15,8 @@ public class TestcontainersConfiguration {
   @ServiceConnection
   PostgreSQLContainer postgres() {
     return new PostgreSQLContainer(
-        DockerImageName.parse("pgvector/pgvector:pg18").asCompatibleSubstituteFor("postgres"));
+        DockerImageName.parse("pgvector/pgvector:0.8.7-pg18")
+            .asCompatibleSubstituteFor("postgres"));
   }
 
   @Bean

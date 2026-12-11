@@ -6,6 +6,8 @@ on:
     branches: ["**"]
     paths:
       - "ai/**"
+      # 测试用 Java 的 Flyway 脚本建表（表结构只由 Java 侧定义），迁移变了这里也要重新验证
+      - "server/src/main/resources/db/migration/**"
       - ".github/workflows/ai.yml"
   workflow_dispatch:
 

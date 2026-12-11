@@ -59,5 +59,5 @@ M0 的代码审查发现：实现比 `ARCHITECTURE.md` v1.1 多出了一批约�
 
 - `ARCHITECTURE.md` 升级为 v1.2，第 5.2、6、8、9、17 节有改动；`ErrorCode` 与文档逐项一致。
 - 以后新增错误码、约束或索引，必须先改文档。合并前检查清单（12.3）的"接口与本文档一致"一项按此执行。
-- 未采纳的审查建议留到对应阶段处理：M1 为 Python 建只有受限权限的数据库角色；M2 处理 SSE 异步派发下的 traceId 传递
+- 未采纳的审查建议留到对应阶段处理：M1 为 Python 建只有受限权限的数据库角色（M1 合并前审查时改到 M2：角色要由 Java 侧的 Flyway 脚本创建，见 ARCHITECTURE 第 14 节 M2）；M2 处理 SSE 异步派发下的 traceId 传递
   和 `AccessDeniedException` 的映射；检索 SQL 在 M1 用足量数据和索引路径重测。

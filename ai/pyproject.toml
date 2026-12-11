@@ -8,6 +8,17 @@ dependencies = [
     "uvicorn>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "openai>=3.66.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "pgvector>=0.5.1",
+    "redis>=8.2.0",
+    # 固定在 1.x：pymupdf 2.0 起把 onnxruntime、numpy、networkx 等声明为硬依赖（约 110MB，
+    # 还带入 ONNX 推理运行时），与"容器内存受限、不在服务器上跑本地模型"的约束冲突。
+    # 1.28.2 是 1.x 的最新版且没有任何依赖；升级到 2.x 前必须先确认依赖是否变轻。
+    "pymupdf>=1.28,<2",
+    "python-docx>=1.2.0",
+    "markdown-it-py>=4.3.0",
+    "jieba>=0.42.1",
 ]
 
 [dependency-groups]
@@ -15,6 +26,10 @@ dev = [
     "pytest>=8.3",
     "httpx2>=2.0",
     "ruff>=0.8",
+    "testcontainers>=4.15.0",
+    "httpx>=0.29.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-timeout>=2.4.0",
 ]
 
 [tool.uv]
@@ -29,8 +44,15 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]  # 测试里允许 assert 和硬编码的测试令牌
+# 测试里允许 assert、硬编码的测试令牌、用 random.Random(seed) 生成可复现的测试数据，
+# 以及用 subprocess 在全新进程里运行我们自己的代码（固定参数，没有外部输入）
+"tests/**" = ["S101", "S105", "S106", "S311", "S603"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+asyncio_mode = "auto"
+# 任何一个测试超过 60 秒就判定失败并给出堆栈。涉及 Redis 阻塞读取、子进程的测试一旦出问题会无限挂起，
+# 没有这个上限就只能等 CI 的作业超时（10 分钟），而且没有任何有用的信息
+timeout = 60
+asyncio_default_fixture_loop_scope = "function"
