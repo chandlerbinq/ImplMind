@@ -35,6 +35,7 @@ from app.llm.embedding import EmbeddingClient
 
 SUPPORTED_SUFFIXES = {".pdf": "pdf", ".docx": "docx", ".md": "md"}
 OWNER_USERNAME = "devtools"
+DEV_STREAM_SUFFIX = ":devtools"
 DATABASE_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 MIGRATION_DIR = (
     Path(__file__).resolve().parents[2]
@@ -314,12 +315,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--files", type=Path, required=True, help="文档所在目录（不递归）")
     parser.add_argument("--kb", required=True, help="知识库名称，不存在则创建")
-    parser.add_argument("--database", help="目标数据库名，默认读取配置里的 POSTGRES_DB")
+    parser.add_argument(
+        "--database", help="目标数据库名（必填：工具会写入用户、知识库、文档和任务）"
+    )
     parser.add_argument(
         "--create-database", action="store_true", help="数据库不存在时创建，并执行 Flyway 脚本建表"
     )
     parser.add_argument("--upload-dir", type=Path, help="文件存放目录，默认读取配置里的 UPLOAD_DIR")
-    parser.add_argument("--stream", help="Redis Stream 名称，默认读取配置里的 INGEST_STREAM")
+    parser.add_argument(
+        "--stream", help=f"Redis Stream 名称，默认是配置里的 INGEST_STREAM 加 {DEV_STREAM_SUFFIX}"
+    )
     parser.add_argument(
         "--no-clean-noise", action="store_true", help="关闭 PDF 噪声清洗（用于对比）"
     )
@@ -333,8 +338,8 @@ def settings_from_args(args: argparse.Namespace, base: Settings) -> Settings:
         updates["postgres_db"] = args.database
     if args.upload_dir:
         updates["upload_dir"] = args.upload_dir
-    if args.stream:
-        updates["ingest_stream"] = args.stream
+    # 默认用独立的 Stream：和生产 Worker 共用同一个 Stream 和消费组时，两边会读走对方的消息
+    updates["ingest_stream"] = args.stream or f"{base.ingest_stream}{DEV_STREAM_SUFFIX}"
     return base.model_copy(update=updates)
 
 
@@ -342,6 +347,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if not args.files.is_dir():
         print(f"目录不存在：{args.files}", file=sys.stderr)
+        return 2
+    if not args.database:
+        print(
+            "必须指定 --database：这个工具会往库里写测试用的用户、知识库、文档和任务，"
+            "不应该默认写配置里的业务库。评测用独立的库（如 implmind_eval），"
+            "加 --create-database 创建。",
+            file=sys.stderr,
+        )
         return 2
     files, ignored = discover_files(args.files)
     for path in ignored:

@@ -322,10 +322,34 @@ def test_arguments_default_to_the_configuration(pg_settings: Settings, tmp_path:
     assert PG_USER and PG_PASSWORD
 
 
+def test_the_default_stream_is_separate_from_the_production_one(
+    pg_settings: Settings, tmp_path: Path
+) -> None:
+    """共用 Stream 时，工具会读走真实任务的消息，生产 Worker 也会读走工具的消息。"""
+    args = ingest_docs.build_parser().parse_args(["--files", str(tmp_path), "--kb", "k"])
+    result = ingest_docs.settings_from_args(args, pg_settings)
+    assert result.ingest_stream == f"{pg_settings.ingest_stream}:devtools"
+    assert result.ingest_stream != pg_settings.ingest_stream
+    assert result.ingest_consumer_group == pg_settings.ingest_consumer_group
+
+
+def test_main_refuses_to_run_without_an_explicit_database(
+    monkeypatch: pytest.MonkeyPatch, docs_dir: Path, capsys, pg_settings
+) -> None:
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("不应该开始入库")
+
+    monkeypatch.setattr(ingest_docs, "ingest_files", must_not_run)
+    monkeypatch.setattr(ingest_docs, "get_settings", lambda: pg_settings)
+    assert ingest_docs.main(["--files", str(docs_dir), "--kb", "库"]) == 2
+    assert "必须指定 --database" in capsys.readouterr().err
+
+
 def test_main_rejects_missing_directory_and_empty_directory(tmp_path: Path, capsys) -> None:
-    assert ingest_docs.main(["--files", str(tmp_path / "nope"), "--kb", "k"]) == 2
+    db = ["--database", "eval_db"]
+    assert ingest_docs.main(["--files", str(tmp_path / "nope"), "--kb", "k", *db]) == 2
     (tmp_path / "only.txt").write_bytes(b"x")
-    assert ingest_docs.main(["--files", str(tmp_path), "--kb", "k"]) == 2
+    assert ingest_docs.main(["--files", str(tmp_path), "--kb", "k", *db]) == 2
     err = capsys.readouterr().err
     assert "不存在" in err and "忽略" in err and "没有可入库的文件" in err
 
@@ -400,7 +424,16 @@ def test_main_exit_code_and_output(
         monkeypatch.setattr(ingest_docs, "ingest_files", fake_ingest)
         monkeypatch.setattr(ingest_docs, "get_settings", lambda: pg_settings)
         return ingest_docs.main(
-            ["--files", str(docs_dir), "--kb", "库", "--upload-dir", str(docs_dir / "u")]
+            [
+                "--files",
+                str(docs_dir),
+                "--kb",
+                "库",
+                "--database",
+                "eval_db",
+                "--upload-dir",
+                str(docs_dir / "u"),
+            ]  # fmt: skip
         )
 
     assert run_main([Result("a.md", "READY", 3), Result("b.md", "已存在", 2)]) == 0
