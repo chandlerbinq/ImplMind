@@ -24,13 +24,18 @@ class Embedder(Protocol):
 
 
 def _parse_and_chunk(
-    data: bytes, file_type: str, file_name: str, chunk_size: int, chunk_overlap: int
+    data: bytes,
+    file_type: str,
+    file_name: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    clean_noise: bool,
 ) -> tuple[ParsedDocument, list[Chunk], list[str]]:
     """同步的 CPU 密集部分，整体在一个工作线程里执行。
 
     分词放在这里而不是向量化之后：它只依赖文本、不涉及网络，且分词异常应当尽早暴露。
     """
-    parsed = parse_document(data, file_type, file_name)
+    parsed = parse_document(data, file_type, file_name, clean_noise=clean_noise)
     chunks = chunk_blocks(parsed.blocks, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     return parsed, chunks, [to_tsv_tokens(c.content) for c in chunks]
 
@@ -43,6 +48,7 @@ async def build_chunk_rows(
     embedder: Embedder,
     chunk_size: int,
     chunk_overlap: int,
+    clean_noise: bool = True,
 ) -> list[ChunkRow]:
     started = time.perf_counter()
 
@@ -52,7 +58,7 @@ async def build_chunk_rows(
     # 但文档越大越久，没有理由让它们占着事件循环。
     try:
         parsed, chunks, tokens = await asyncio.to_thread(
-            _parse_and_chunk, data, file_type, file_name, chunk_size, chunk_overlap
+            _parse_and_chunk, data, file_type, file_name, chunk_size, chunk_overlap, clean_noise
         )
     except ParseError as exc:
         # 解析错误的消息是为展示给用户而写的（见 ParseError 的文档），文件本身有问题，重试没有意义

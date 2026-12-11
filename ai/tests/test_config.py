@@ -192,3 +192,10 @@ def test_relevance_threshold_out_of_range_fails_at_startup(value: float) -> None
 @pytest.mark.parametrize("value", [0, 0.0, 0.55, 1, 1.0])
 def test_relevance_threshold_boundaries_are_accepted(value: float) -> None:
     assert make(internal_token="a" * 32, relevance_threshold=value).relevance_threshold == value
+
+
+def test_noise_cleaning_is_on_by_default_and_can_be_switched_off(monkeypatch) -> None:
+    assert make(internal_token="a" * 32).ingest_clean_noise is True
+    assert make(internal_token="a" * 32, ingest_clean_noise=False).ingest_clean_noise is False
+    monkeypatch.setenv("INGEST_CLEAN_NOISE", "false")
+    assert Settings(internal_token="a" * 32, _env_file=None).ingest_clean_noise is False  # type: ignore[call-arg]

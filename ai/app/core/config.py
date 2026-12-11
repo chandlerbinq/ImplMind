@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # Java 写入、Python 只读的共享卷。document.storage_path 是相对于它的路径
     upload_dir: Path = Path("/data/appdata/implmind/uploads")
     upload_max_size_mb: int = 50
+    # PDF 噪声清洗（页眉页脚、目录、封面、声明等），见 docs/adr/0007-pdf-noise-cleaning.md
+    ingest_clean_noise: bool = True
 
     # 向量检索（ARCHITECTURE.md 第 6 节）
     retrieve_top_k: int = 5  # /internal/retrieve 未指定 topK 时的默认值

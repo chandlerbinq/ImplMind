@@ -24,6 +24,7 @@ async def build(data: bytes = MD, *, file_type: str = "md", embedder=None, **kw)
         embedder=embedder or FakeEmbedder(),
         chunk_size=kw.pop("chunk_size", 600),
         chunk_overlap=kw.pop("chunk_overlap", 100),
+        **kw,
     )
 
 
@@ -164,3 +165,39 @@ async def test_cpu_heavy_stages_do_not_block_the_event_loop(monkeypatch, slow_st
     assert elapsed >= 0.3
     # 慢阶段持续 0.3 秒，期间应当 tick 约 60 次；若它占着事件循环，只会有个位数
     assert ticks >= 20, f"{slow_stage} 运行期间事件循环只运转了 {ticks} 次，疑似被它堵住"
+
+
+def _pdf_with_header_and_page_numbers() -> bytes:
+    import pymupdf
+
+    pdf = pymupdf.open()
+    for i in range(8):
+        page = pdf.new_page()
+        page.insert_text((72, 40), "版权所有© 某公司", fontname="china-s", fontsize=9)
+        for k in range(4):
+            page.insert_text(
+                (72, 150 + k * 40),
+                f"第{i}页第{k}行：这是正文内容。",
+                fontname="china-s",
+                fontsize=11,
+            )
+        page.insert_text((290, 810), f"第{i + 1}/8页", fontname="china-s", fontsize=9)
+    return pdf.tobytes()
+
+
+async def test_noise_cleaning_applies_to_pdfs_and_can_be_switched_off() -> None:
+    data = _pdf_with_header_and_page_numbers()
+    cleaned = await build(data, file_type="pdf", file_name="手册.pdf")
+    raw = await build(data, file_type="pdf", file_name="手册.pdf", clean_noise=False)
+
+    joined = lambda rows: "\n".join(r.chunk.content for r in rows)  # noqa: E731
+    assert "版权所有" not in joined(cleaned) and "/8页" not in joined(cleaned)
+    assert "版权所有" in joined(raw) and "/8页" in joined(raw)
+    assert "第3页第2行：这是正文内容。" in joined(cleaned)  # 正文一个字没少
+    assert len(joined(cleaned)) < len(joined(raw))
+
+
+async def test_the_switch_does_not_affect_other_formats() -> None:
+    assert [r.chunk.content for r in await build(MD)] == [
+        r.chunk.content for r in await build(MD, clean_noise=False)
+    ]

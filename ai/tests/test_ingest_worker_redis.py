@@ -624,3 +624,28 @@ async def test_stop_before_the_read_task_starts_leaves_no_unawaited_coroutine(en
 
     unawaited = [str(w.message) for w in caught if "never awaited" in str(w.message)]
     assert unawaited == []
+
+
+@pytest.mark.parametrize("configured", [True, False])
+async def test_worker_passes_the_noise_cleaning_switch_to_the_pipeline(
+    env, monkeypatch, configured: bool
+) -> None:
+    from app.ingest import worker as worker_module
+
+    seen: list[bool] = []
+    real = worker_module.build_chunk_rows
+
+    async def spy(*args, **kwargs):
+        seen.append(kwargs["clean_noise"])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(worker_module, "build_chunk_rows", spy)
+    env.settings = env.settings.model_copy(update={"ingest_clean_noise": configured})
+    s, digest = await make_task(env)
+    await xadd(env, s, digest)
+    worker = env.make_worker(settings=env.settings)
+    await worker.ensure_group()
+
+    await worker.run_once()
+
+    assert seen == [configured]

@@ -388,6 +388,7 @@ class IngestWorker:
             embedder=self._embedder,
             chunk_size=self._settings.chunk_size,
             chunk_overlap=self._settings.chunk_overlap,
+            clean_noise=self._settings.ingest_clean_noise,
         )
         written = await self._repo.replace_chunks(
             task_id=task.id, doc_id=task.doc_id, kb_id=task.kb_id, rows=rows
