@@ -447,6 +447,7 @@ LIMIT :top_k;
 | Redis 数据 | `/data/appdata/implmind/redis` |
 | 上传文件 | `/data/appdata/implmind/uploads` |
 | 备份 | `/data/appdata/implmind/backup`（每日 `pg_dump`，保留 7 份） |
+| 评测数据 | `/data/appdata/implmind/eval`（评测用的真实文档、评测集、结果；含真实项目内容，不入 Git） |
 | 禁止 | `/tmp`（重启清空）存放任何需要保留的数据 |
 
 ### 10.4 镜像
@@ -480,15 +481,20 @@ LIMIT :top_k;
 **必须有测试的点**：权限过滤（不能检索到无权限知识库的 chunk）、上传校验、入库幂等。
 
 ### 12.2 评测
-- 数据：`ai/eval/dataset.jsonl`，每条含 `question, expected_answer, expected_doc_ids, kb_id`。
+详细的方法与取舍见 `docs/adr/0008-eval-method.md`。
+- 数据：评测集和评测用的文档来自真实项目，**不进仓库**，放在仓库外（`/data/appdata/implmind/eval/`），用 `--dataset` 指定。每条含 `id, question, sources, evidence, key_points`：`sources` 是文档文件名（没有答案的问题为空），`evidence` 是答案所在切片里应出现的原文短语，`key_points` 是答案应覆盖的要点。（M4 引入 `eval_case` 表后，再对应到 `expected_doc_ids`。）
 - 指标：
-  - 检索召回率@5：Top 5 中包含任一期望文档的比例；
-  - MRR：期望文档首次出现位置的倒数平均；
-  - 忠实度：裁判模型逐条判断"答案中的每个事实是否都能在引用片段中找到"，输出 0 或 1，取平均；
-  - 答案正确率：裁判模型对照 `expected_answer` 输出 0 或 1，取平均；
+  - 检索召回率@5：Top 5 中包含期望文档的比例（文档级，与 13.2 对照）；同时报告证据级（含 `evidence` 的切片出现在 Top 5），后者更严格；
+  - MRR：两个口径，期望内容首次出现位置的倒数平均（看前 10）；
+  - 忠实度：裁判模型逐条判断"答案中的每个事实是否都能在**引用的切片**中找到"，输出 0 或 1，取平均；回答没有引用（拒答）时不参与统计；
+  - 答案正确率：裁判模型对照 `key_points` 输出 0 或 1，取平均，同时给出要点覆盖率；有答案的问题被拒答记 0；
+  - 拒答正确率：没有答案的问题，回答是否包含"没有找到相关内容/信息"（规则判断）；
+  - 裁判与回答用同一个模型时存在偏差，报告必须注明；裁判失败不计入指标，单独列出次数；
   - 裁判结果每次抽 10 条人工复核，人工与模型不一致超过 2 条时，先修改裁判提示词再出报告；
-  - P95 首 token 时间。
-- 每次评测结果写入 `eval_run` 表和 `docs/eval/` 下的 Markdown 报告。
+  - P95 首 token 时间：从收到问题计时，含向量化、查库和大模型首 token；每题重复回答 3 次取样本，P95 用最近秩法。
+- 相关度阈值校准：评测输出各候选阈值下"有答案问题的达标比例"和"没有答案问题被直接拒答的比例"，推荐值是在含证据的切片达标比例 ≥ 90% 前提下的最高阈值。
+- 报告：汇总指标和按编号的逐题结果写入 `docs/eval/` 下的 Markdown 报告（不含问题、回答、文档名和原文片段）；详细内容只写在本机的结果目录（权限 600）。M1 不写 `eval_run` 表（该表由 Java 管理），推迟到 M4。
+- 运行：先用 `ai/devtools/ingest_docs.py` 把文档入库到独立的评测库，再运行 `ai/eval/run_eval.py`。
 
 ### 12.3 代码审查与流程
 - 仓库：https://github.com/chandlerbinq/ImplMind （默认分支 `main`）
@@ -614,12 +620,13 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`）
+### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`、`0008-eval-method.md`）
 - 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
 - 检索 SQL：增加 `d.kb_id = c.kb_id`、`knowledge_base.deleted = false`，用 `set_config` 代替 `SET LOCAL`，说明排序约束（第 6 节）。
 - 内部接口：明确 `/internal/chat` 的参数、错误处理、无相关内容短路、引用规则，SSE `citations` 始终发送、`done.messageId` 为 `null`（5.4、5.5）。
 - 问答：相关度阈值只保留达标切片；提示词注入防护的具体做法（7.3）。
 - 切分：PDF 噪声清洗（7.2）。
+- 评测：数据放在仓库外；评测集字段改为 `sources, evidence, key_points`；召回率并列文档级和证据级；忠实度只核对引用片段；增加拒答正确率；定义首 token 的计时口径和 P95 算法；增加阈值校准；M1 不写 `eval_run` 表（12.2、10.3）。
 
 ### v1.2（M0 实现同步，见 `docs/adr/0003-m0-implementation-conventions.md`）
 - 错误码：新增 40400、40500、40600、41501、50000，明确未列出的框架层错误按 `状态码 × 100` 生成；错误响应不回显用户输入（5.2）。
