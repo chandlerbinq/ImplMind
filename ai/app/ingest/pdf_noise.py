@@ -21,17 +21,21 @@ MIN_REPEAT_PAGES = 4  # 重复出现的页数至少这么多（页数很少的�
 REPEAT_PAGE_PERCENT = 30  # 且至少占总页数的这个百分比
 MIN_MARGIN_KEY_CHARS = 2  # 太短的重复行（如 "}"）不当作页眉页脚
 
+# 带文字的页码，一眼就能认出来，直接删
 PAGE_NUMBER = re.compile(
     r"第\s*\d+\s*页(?:\s*[，,]?\s*共\s*\d+\s*页)?"
     r"|第\s*\d+\s*/\s*\d+\s*页"
     r"|[-—–]\s*\d+\s*[-—–]"
-    r"|page\s+\d+(?:\s+of\s+\d+)?"
-    r"|\d{1,4}(?:\s*/\s*\d{1,4})?",
+    r"|page\s+\d+(?:\s+of\s+\d+)?",
     re.IGNORECASE,
 )
+# 裸数字（12、12/66）：表格逐格输出的端口号、序号长得一样，所以要满足两个条件才认定是页码：
+# 同一区域里只有这一行裸数字，并且这样的页占到足够多（页码每页都有，表格只在个别页）
+BARE_PAGE_NUMBER = re.compile(r"\d{1,4}(?:\s*/\s*\d{1,4})?")
 
 # ---- 目录页 ----
-LEADER = re.compile(r"\.{5,}|…{2,}|·{5,}")
+# 点线之后要跟页码：表单的填写栏（"填写项目：……………"）和日志样例（"Starting x ........ OK"）也有点线
+LEADER = re.compile(r"(?:\.{5,}|…{2,}|·{5,})\s*\d{1,4}$")  # 行首尾的空白在此之前已去掉
 TOC_MIN_LEADER_LINES = 6  # 带点线的行达到这个数，整页判为目录
 TOC_MIN_LEADER_LINES_RATIO = 3  # 或至少 3 行，且占全页行数的 TOC_RATIO_PERCENT 以上（目录的续页）
 TOC_RATIO_PERCENT = 30
@@ -52,11 +56,14 @@ LEGAL_MIN_LINES = 3  # 页面上至少有这么多条关键词行，才认定那
 LEGAL_MAX_GAP = 3  # 相邻两条关键词行之间最多隔这么多行，才算同一块声明
 LEGAL_MAX_EXTENSION = 4  # 最后一条关键词行是被折行的句子时，最多再往下补几行
 LEGAL_WRAPPED_MIN_CHARS = 24  # 比这短的行是"电话：…"这类独立短行，不会折到下一行
-LEGAL = re.compile(
-    r"声明|版权所有|版权信息|保留所有权利|商标|受版权法|©|Copyright|All rights reserved"
-    r"|内部资料|禁止外传|电话[:：]|电子邮件|E-?mail|网址[:：]|传真|邮编",
+# 强关键词：版权类的措辞，正文里几乎不会用到
+LEGAL_STRONG = re.compile(
+    r"版权所有|版权信息|保留所有权利|商标|受版权法|©|Copyright|All rights reserved"
+    r"|内部资料|禁止外传",
     re.IGNORECASE,
 )
+# 弱关键词：联系方式和"声明"。技术文档的正文里也常见（"E-mail 服务器地址""在配置文件中声明数据源"）
+LEGAL_WEAK = re.compile(r"声明|电话[:：]|电子邮件|E-?mail|网址[:：]|传真|邮编", re.IGNORECASE)
 SENTENCE_END = ("。", "！", "？", ".", "!", "?", "；", ";")
 
 # ---- 图片文件名与符号行 ----
@@ -137,15 +144,42 @@ def _in_zone(line: PageLine, zone: float) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _repeat_threshold(page_count: int) -> int:
+    """ "重复出现"至少要多少页：max(4, 总页数 × 30%)，向上取整。"""
+    return max(MIN_REPEAT_PAGES, -(-page_count * REPEAT_PAGE_PERCENT // 100))
+
+
+def _bare_number_indexes(page: list[PageLine]) -> set[int]:
+    """页面上可能是裸数字页码的行：上边缘区或下边缘区里，只有一行裸数字时，那一行。"""
+    found: set[int] = set()
+    for in_zone in (
+        lambda line: line.y1 <= PAGE_NUMBER_ZONE,
+        lambda line: line.y0 >= 1 - PAGE_NUMBER_ZONE,
+    ):
+        hits = [
+            i
+            for i, line in enumerate(page)
+            if in_zone(line) and BARE_PAGE_NUMBER.fullmatch(line.text.strip())
+        ]
+        if len(hits) == 1:
+            found.update(hits)
+    return found
+
+
 def _remove_page_numbers(pages: list[list[PageLine]], removed: Counter) -> None:
-    _drop(
-        pages,
-        removed,
-        "页码",
-        lambda line: (
-            _in_zone(line, PAGE_NUMBER_ZONE) and bool(PAGE_NUMBER.fullmatch(line.text.strip()))
-        ),
-    )
+    candidates = [_bare_number_indexes(page) for page in pages]
+    bare_are_page_numbers = sum(1 for c in candidates if c) >= _repeat_threshold(len(pages))
+    for i, page in enumerate(pages):
+        kept = [
+            line
+            for j, line in enumerate(page)
+            if not (
+                (_in_zone(line, PAGE_NUMBER_ZONE) and PAGE_NUMBER.fullmatch(line.text.strip()))
+                or (bare_are_page_numbers and j in candidates[i])
+            )
+        ]
+        removed["页码"] += len(page) - len(kept)
+        pages[i] = kept
 
 
 def _normalize(text: str) -> str:
@@ -154,7 +188,7 @@ def _normalize(text: str) -> str:
 
 
 def _remove_repeated_margins(pages: list[list[PageLine]], removed: Counter) -> None:
-    threshold = max(MIN_REPEAT_PAGES, -(-len(pages) * REPEAT_PAGE_PERCENT // 100))  # 向上取整
+    threshold = _repeat_threshold(len(pages))
     seen_on: Counter = Counter()
     for page in pages:
         keys = {_normalize(line.text) for line in page if _in_zone(line, MARGIN_ZONE)}
@@ -219,12 +253,17 @@ def _remove_legal_blocks(pages: list[list[PageLine]], removed: Counter) -> None:
 
 
 def _legal_spans(lines: list[PageLine]) -> list[tuple[int, int]]:
-    """找出页面上的声明块：相邻的关键词行成一簇，簇里至少要有 LEGAL_MIN_LINES 条才算。
+    """找出页面上的声明块：相邻的关键词行成一簇，簇里至少要有 LEGAL_MIN_LINES 条才算，
+    并且其中至少有一条强关键词（只有联系方式、"声明"这类弱关键词的更可能是正文）。
 
     按簇而不是"第一条到最后一条"：页首偶然有一行夹杂着版权字样（例如页眉和小标题粘在一起），
     页尾才是真正的声明时，不能把两者之间的正文一起删掉。
     """
-    hits = [i for i, line in enumerate(lines) if LEGAL.search(line.text)]
+    hits = [
+        i
+        for i, line in enumerate(lines)
+        if LEGAL_STRONG.search(line.text) or LEGAL_WEAK.search(line.text)
+    ]
     clusters: list[list[int]] = []
     for i in hits:
         if clusters and i - clusters[-1][-1] - 1 <= LEGAL_MAX_GAP:
@@ -236,6 +275,8 @@ def _legal_spans(lines: list[PageLine]) -> list[tuple[int, int]]:
     for cluster in clusters:
         if len(cluster) < LEGAL_MIN_LINES:
             continue
+        if not any(LEGAL_STRONG.search(lines[i].text) for i in cluster):
+            continue  # 只有联系方式一类的弱关键词：更可能是正文
         start, end = cluster[0], cluster[-1]
         # 最后一条关键词行如果是一句被折行的话（较长、没有句末标点），把句子补完
         extended = 0

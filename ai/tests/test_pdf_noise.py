@@ -57,15 +57,87 @@ def pages_with(n: int, extra) -> list[list[PageLine]]:
     ],
 )
 def test_page_numbers_in_the_bottom_margin_are_removed(number: str) -> None:
-    pages = pages_with(2, lambda i: [L(number, 0.93)])
+    pages = pages_with(4, lambda i: [L(number, 0.93)])  # 裸数字要在足够多的页上重复才算页码
     result = clean_pages(pages)
     assert all(number not in texts(p) for p in result.pages)
-    assert result.removed["页码"] == 2
+    assert result.removed["页码"] == 4
 
 
 def test_page_numbers_in_the_top_margin_are_removed_too() -> None:
     pages = pages_with(2, lambda i: [L("第3/66页", 0.04)])
     assert all("第3/66页" not in texts(p) for p in clean_pages(pages).pages)
+
+
+@pytest.mark.parametrize(
+    ("total", "with_number", "removed"),
+    [
+        (4, 4, True),
+        (4, 3, False),  # 少于 4 页的重复不算
+        (12, 4, True),
+        (12, 3, False),
+        (20, 6, True),  # 30% × 20 = 6
+        (20, 5, False),
+    ],
+)
+def test_a_bare_number_is_a_page_number_only_if_enough_pages_have_one(
+    total: int, with_number: int, removed: bool
+) -> None:
+    """表格逐格输出的数字（端口号、序号）只在个别页上；页码几乎每页都有。"""
+    pages = [body(i) + ([L("8080", 0.93)] if i < with_number else []) for i in range(total)]
+    result = clean_pages(pages)
+    assert (all("8080" not in texts(p) for p in result.pages)) is removed
+    assert (result.removed["页码"] == with_number) is removed
+
+
+def test_numbers_written_with_words_are_page_numbers_even_on_a_single_page() -> None:
+    pages = [body(0) + [L("第 3 页", 0.95)], body(1), body(2), body(3)]
+    result = clean_pages(pages)
+    assert "第 3 页" not in texts(result.pages[0])
+    assert result.removed["页码"] == 1
+
+
+def test_the_pages_are_counted_not_the_lines() -> None:
+    """上下边缘各有一个数字的页，只算一页：两页 × 两行 不等于四页。"""
+    pages = pages_with(4, lambda i: [L("5", 0.04), L("9", 0.95)] if i < 2 else [])
+    result = clean_pages(pages)
+    assert result.removed["页码"] == 0
+
+
+@pytest.mark.parametrize(("number", "removed"), [("1234", True), ("12345", False)])
+def test_a_page_number_has_at_most_four_digits(number: str, removed: bool) -> None:
+    pages = pages_with(6, lambda i: [L(number, 0.95)])
+    assert (all(number not in texts(p) for p in clean_pages(pages).pages)) is removed
+
+
+def test_a_page_number_written_with_words_in_the_middle_of_the_page_is_content() -> None:
+    pages = pages_with(4, lambda i: [L("第 3 页", 0.5)])
+    assert all("第 3 页" in texts(p) for p in clean_pages(pages).pages)
+
+
+def test_two_bare_numbers_in_one_margin_are_table_cells_not_a_page_number() -> None:
+    """页面下边缘有一行端口号表格（8080、3306）：同一区域里不止一行裸数字，不是页码。"""
+    cells = [L("8080", 0.90), L("3306", 0.93)]
+    pages = pages_with(6, lambda i: cells)
+    result = clean_pages(pages)
+    assert all({"8080", "3306"} <= set(texts(p)) for p in result.pages)
+    assert result.removed["页码"] == 0
+
+
+def test_the_top_and_bottom_margins_are_judged_separately() -> None:
+    pages = pages_with(4, lambda i: [L("5", 0.04), L("9", 0.95)])
+    result = clean_pages(pages)
+    assert all("5" not in texts(p) and "9" not in texts(p) for p in result.pages)
+    assert result.removed["页码"] == 8
+
+
+def test_a_table_cell_that_shares_the_margin_with_the_page_number_stays_on_that_page() -> None:
+    """页码前面还有一个数字单元格时，这一页宁可留着页码，也不删表格里的数字。"""
+    pages = pages_with(
+        5, lambda i: [L("3306", 0.90), L(str(i + 1), 0.95)] if i == 2 else [L(str(i + 1), 0.95)]
+    )
+    result = clean_pages(pages)
+    assert "3306" in texts(result.pages[2]) and "3" in texts(result.pages[2])
+    assert all(str(i + 1) not in texts(result.pages[i]) for i in (0, 1, 3, 4))
 
 
 def test_a_bare_number_in_the_middle_of_the_page_is_content() -> None:
@@ -170,6 +242,39 @@ def test_leader_styles(leader: str) -> None:
     assert clean_pages(padded(page)).pages[1] == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "填写项目：……………",  # 表单的填写栏
+        "Starting service ........ OK",  # 日志样例
+        "姓名 .......... ______",
+        "说明 ........ 第三章",
+        "页码 ........ 12345",  # 不是页码（5 位）
+    ],
+)
+def test_dotted_lines_without_a_page_number_are_not_a_table_of_contents(line: str) -> None:
+    page = [L(line, 0.1 + k * 0.05) for k in range(8)]
+    result = clean_pages(padded(page))
+    assert result.pages[1] == page
+    assert result.removed["目录页"] == 0
+
+
+@pytest.mark.parametrize(("count", "is_toc"), [(4, False), (5, True)])
+def test_a_middle_dot_leader_needs_five_dots(count: int, is_toc: bool) -> None:
+    page = [L(f"第 {k} 节 {'·' * count} {k + 1}", 0.1 + k * 0.05) for k in range(8)]
+    assert (clean_pages(padded(page)).pages[1] == []) is is_toc
+
+
+def test_a_single_ellipsis_character_is_not_a_leader() -> None:
+    page = [L(f"第 {k} 节 … {k + 1}", 0.1 + k * 0.05) for k in range(8)]
+    assert clean_pages(padded(page)).pages[1] == page
+
+
+def test_a_toc_line_may_end_with_trailing_spaces_and_a_short_ellipsis() -> None:
+    page = [L(f"第 {k} 节 …… {k + 1}  ", 0.1 + k * 0.05) for k in range(6)]
+    assert clean_pages(padded(page)).pages[1] == []
+
+
 def test_a_page_with_a_few_leader_lines_among_content_is_kept() -> None:
     page = body(1, count=30)[:30] + [L("参见 ........ 3", 0.9)] * 2
     assert clean_pages(padded(page)).pages[1] != []
@@ -248,6 +353,63 @@ def legal_block() -> list[PageLine]:
         L("某公司的徽标都是某公司的注册商", 0.18),
         L("标。所有其他商标均为其各自所有者的财产。", 0.20),
     ]
+
+
+STRONG = [
+    "版权所有",
+    "版权信息",
+    "保留所有权利",
+    "商标",
+    "受版权法",
+    "©",
+    "Copyright",
+    "All rights reserved",
+    "内部资料",
+    "禁止外传",
+]
+WEAK = ["声明", "电话：", "电子邮件", "E-mail", "网址：", "传真", "邮编"]
+
+
+def weak_lines(n: int = 2, start: float = 0.1) -> list[PageLine]:
+    return [L(f"{WEAK[k % len(WEAK)]}第{k}行", start + k * 0.02) for k in range(n)]
+
+
+@pytest.mark.parametrize("keyword", STRONG)
+def test_each_strong_keyword_is_enough_to_make_a_cluster_a_legal_block(keyword: str) -> None:
+    page = weak_lines(2) + [L(f"{keyword}相关的文字。", 0.16)] + [L("正文内容很多很多很多。", 0.5)]
+    result = clean_pages([body(0), page, body(2), body(3)])
+    assert texts(result.pages[1]) == ["正文内容很多很多很多。"]
+
+
+@pytest.mark.parametrize("keyword", WEAK)
+def test_a_cluster_of_only_weak_keywords_is_body_text(keyword: str) -> None:
+    """技术文档的正文里常有"E-mail 服务器地址""在配置文件中声明数据源"。"""
+    page = [L(f"{keyword}配置项{k}的说明", 0.1 + k * 0.03) for k in range(4)]
+    result = clean_pages([body(0), page, body(2), body(3)])
+    assert result.pages[1] == page
+    assert result.removed["声明"] == 0
+
+
+def test_weak_keywords_match_regardless_of_case() -> None:
+    page = [
+        L("e-mail 联系方式见下", 0.10),
+        L("EMAIL 联系方式见下", 0.12),
+        L("版权所有。", 0.14),
+        L("正文内容很多很多很多。", 0.5),
+    ]
+    result = clean_pages([body(0), page, body(2), body(3)])
+    assert texts(result.pages[1]) == ["正文内容很多很多很多。"]
+
+
+def test_a_short_document_does_not_lose_its_mail_configuration_section() -> None:
+    page = [
+        L("E-mail 服务器地址：mail.example.com", 0.2),
+        L("E-mail 服务器端口：25", 0.25),
+        L("E-mail 发件账号：noreply", 0.3),
+        L("发件账号需要在服务器上先创建。", 0.35),
+    ]
+    result = clean_pages([body(0), page, body(2), body(3)])
+    assert result.pages[1] == page
 
 
 def test_a_legal_block_is_removed_but_the_content_after_it_stays() -> None:
@@ -461,10 +623,10 @@ def at(text: str, *, y0: float, y1: float | None = None) -> PageLine:
 
 
 def test_page_number_zone_boundaries_are_inclusive() -> None:
-    bottom = pages_with(2, lambda i: [at("7", y0=1 - noise.PAGE_NUMBER_ZONE)])
-    just_inside_content = pages_with(2, lambda i: [at("7", y0=1 - noise.PAGE_NUMBER_ZONE - 0.01)])
-    top = pages_with(2, lambda i: [at("7", y0=0.0, y1=noise.PAGE_NUMBER_ZONE)])
-    top_outside = pages_with(2, lambda i: [at("7", y0=0.0, y1=noise.PAGE_NUMBER_ZONE + 0.01)])
+    bottom = pages_with(4, lambda i: [at("7", y0=1 - noise.PAGE_NUMBER_ZONE)])
+    just_inside_content = pages_with(4, lambda i: [at("7", y0=1 - noise.PAGE_NUMBER_ZONE - 0.01)])
+    top = pages_with(4, lambda i: [at("7", y0=0.0, y1=noise.PAGE_NUMBER_ZONE)])
+    top_outside = pages_with(4, lambda i: [at("7", y0=0.0, y1=noise.PAGE_NUMBER_ZONE + 0.01)])
     assert all("7" not in texts(p) for p in clean_pages(bottom).pages)
     assert all("7" in texts(p) for p in clean_pages(just_inside_content).pages)
     assert all("7" not in texts(p) for p in clean_pages(top).pages)
@@ -472,8 +634,13 @@ def test_page_number_zone_boundaries_are_inclusive() -> None:
 
 
 def test_a_number_followed_by_words_at_the_bottom_is_not_a_page_number() -> None:
-    pages = pages_with(2, lambda i: [L("3 个节点已就绪", 0.93)])
-    assert all("3 个节点已就绪" in texts(p) for p in clean_pages(pages).pages)
+    # 每页的文字不同（否则会被当作重复的页脚），都以数字开头
+    batch = "甲乙丙丁戊己"
+    pages = pages_with(6, lambda i: [L(f"{i + 3} 个节点已就绪，第{batch[i]}批", 0.93)])
+    result = clean_pages(pages)
+    assert all(
+        f"{i + 3} 个节点已就绪，第{batch[i]}批" in texts(p) for i, p in enumerate(result.pages)
+    )
 
 
 def test_margin_zone_boundaries_are_inclusive() -> None:
