@@ -29,6 +29,7 @@ from eval.run_eval import (
     main,
     parse_clean_noise,
     parse_config,
+    pick_review_sample,
     positive_int,
     render_review,
     retrieval_pass,
@@ -627,7 +628,7 @@ def test_details_hold_the_full_story_for_manual_review() -> None:
     q1 = rows["q01"]
     assert q1["question"] == "问题-q01" and q1["key_points"] == ["一", "二", "三"]
     assert q1["answer"] == "答案[1]"
-    assert q1["cited"] == [{"index": 1, "doc": "甲.pdf", "page": 3}]
+    assert q1["cited"] == [{"index": 1, "doc": "甲.pdf", "page": 3, "content": "引用原文"}]
     assert [(x["doc"], x["score"], x["evidence_hit"]) for x in q1["retrieved"]] == [
         ("甲.pdf", 0.8, False),
         ("甲.pdf", 0.7, True),
@@ -668,6 +669,91 @@ def test_review_marks_an_empty_answer() -> None:
     retrievals = {"q01": outcome([], [], [])}
     details = details_for_review(cases, retrievals, {"q01": [Generation()]}, {"q01": Judged()})
     assert "**回答**：（空）" in render_review({"c": details})
+
+
+# ------------------------------------------------------------------ 人工复核抽样
+
+
+def review_details(n_questions: int = 12) -> dict[str, list[dict]]:
+    """两个配置、每个配置 n_questions 道有答案的题加一道没有答案的题。"""
+
+    def row(qid: str, answerable: bool) -> dict:
+        return {
+            "id": qid,
+            "question": f"问题-{qid}",
+            "key_points": ["要点"],
+            "answer": f"回答-{qid}",
+            "error": None,
+            "retrieved": [],
+            "cited": [{"index": 1, "doc": "甲.pdf", "page": 3, "content": f"引用-{qid}"}],
+            "faithful": {"score": 1, "reason": "有依据"} if answerable else None,
+            "correct": {"score": 1, "reason": "正确"} if answerable else None,
+            "refusal_ok": None if answerable else True,
+        }
+
+    return {
+        label: [row(f"q{i:02d}", True) for i in range(1, n_questions + 1)] + [row("n01", False)]
+        for label in ("clean_on", "clean_off")
+    }
+
+
+def test_review_sample_has_ten_distinct_judged_answers() -> None:
+    sample = pick_review_sample(review_details())
+    assert len(sample) == 10 and len(set(sample)) == 10
+    assert sample == sorted(sample)  # 稳定的顺序，复核稿按配置、题号排列
+    assert all(qid.startswith("q") for _, qid in sample)  # 没有答案的问题不是裁判评的，不抽
+    assert {label for label, _ in sample} <= {"clean_on", "clean_off"}
+
+
+def test_review_sample_is_reproducible_but_depends_on_the_seed() -> None:
+    details = review_details()
+    assert pick_review_sample(details) == pick_review_sample(details)
+    assert pick_review_sample(details, seed=1) != pick_review_sample(details, seed=2)
+
+
+def test_review_sample_takes_everything_when_there_are_few_answers() -> None:
+    details = review_details(n_questions=2)
+    assert len(pick_review_sample(details)) == 4  # 两个配置 × 两道题
+    assert pick_review_sample(details, size=3).__len__() == 3
+
+
+def test_review_sample_counts_an_answer_with_only_one_verdict() -> None:
+    details = review_details(n_questions=1)
+    details["clean_on"][0]["faithful"] = None  # 没有引用，只有正确率
+    assert ("clean_on", "q01") in pick_review_sample(details)
+    details["clean_on"][0]["correct"] = None
+    assert ("clean_on", "q01") not in pick_review_sample(details)
+
+
+def test_a_sample_review_lists_only_the_chosen_answers_with_cited_text_and_boxes() -> None:
+    details = review_details(n_questions=3)
+    text = render_review(details, only=[("clean_on", "q02")], title="抽样", with_human_boxes=True)
+    assert text.startswith("# 抽样（仅本机，不进仓库）")
+    assert "### q02　问题-q02" in text and "### q01" not in text and "### n01" not in text
+    assert "## clean_off" not in text
+    assert "**引用 [1]**（甲.pdf，第 3 页）：\n\n引用-q02" in text
+    assert text.count("**人工判断**") == 1
+
+
+def test_the_full_review_has_no_human_boxes_and_lists_every_configuration() -> None:
+    text = render_review(review_details(n_questions=1))
+    assert "**人工判断**" not in text
+    assert "## clean_on" in text and "## clean_off" in text and "### n01" in text
+
+
+def test_a_citation_without_a_page_number_is_listed_without_one() -> None:
+    details = review_details(n_questions=1)
+    details["clean_on"][0]["cited"][0]["page"] = None
+    assert "**引用 [1]**（甲.pdf）：" in render_review(details)
+
+
+def test_write_results_adds_a_sample_for_the_human_check(tmp_path: Path) -> None:
+    write_results(fake_result(), tmp_path / "out", None)
+    sample = (tmp_path / "out" / "review-sample.md").read_text()
+    assert "人工复核抽样（10 条）" in sample
+    assert "**人工判断**" in sample
+    # 假结果里只有 q01、q02 两道有答案的题
+    assert "### q01" in sample and "### q02" in sample and "### n01" not in sample
 
 
 # ------------------------------------------------------------------ 编排
@@ -898,7 +984,7 @@ def fake_result() -> dict:
 def test_write_results_creates_private_local_files_and_the_public_report(tmp_path: Path) -> None:
     out_dir, report = tmp_path / "results" / "run1", tmp_path / "docs" / "eval" / "r.md"
     write_results(fake_result(), out_dir, report)
-    for name in ("summary.json", "details.json", "review.md"):
+    for name in ("summary.json", "details.json", "review.md", "review-sample.md"):
         path = out_dir / name
         assert path.exists()
         assert stat.S_IMODE(path.stat().st_mode) == 0o600  # 含问题和回答，只有本人可读
@@ -914,6 +1000,7 @@ def test_write_results_without_a_report_path_writes_no_report(tmp_path: Path) ->
     write_results(fake_result(), tmp_path / "out", None)
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [
         "details.json",
+        "review-sample.md",
         "review.md",
         "summary.json",
     ]

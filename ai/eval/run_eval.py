@@ -14,6 +14,7 @@
 import argparse
 import asyncio
 import json
+import random
 import sys
 import time
 from collections.abc import Sequence
@@ -404,7 +405,12 @@ def details_for_review(
                     )
                 ],
                 "cited": [
-                    {"index": c["index"], "doc": c["docName"], "page": c["pageNo"]}
+                    {
+                        "index": c["index"],
+                        "doc": c["docName"],
+                        "page": c["pageNo"],
+                        "content": c.get("content", ""),
+                    }
                     for c in first.citations
                 ],
                 "faithful": asdict(verdicts.faithful) if verdicts.faithful else None,
@@ -415,10 +421,46 @@ def details_for_review(
     return rows
 
 
-def render_review(details_by_config: dict[str, list[dict]]) -> str:
-    """给人看的复核稿：每题的问题、回答、裁判结论和理由。"""
-    out = ["# 评测逐题复核（仅本机，不进仓库）", ""]
+REVIEW_SAMPLE_SIZE = 10
+REVIEW_SEED = 20261211
+
+
+def pick_review_sample(
+    details_by_config: dict[str, list[dict]],
+    size: int = REVIEW_SAMPLE_SIZE,
+    seed: int = REVIEW_SEED,
+) -> list[tuple[str, str]]:
+    """从被裁判评过的回答（有答案的问题）里随机抽 size 条，供人工复核（ARCHITECTURE.md 12.2）。
+
+    随机但可复现：同一份结果、同一个种子，抽到的永远是同一批。
+    """
+    judged = sorted(
+        (label, row["id"])
+        for label, rows in details_by_config.items()
+        for row in rows
+        if row["faithful"] is not None or row["correct"] is not None
+    )
+    # 只用于抽样，不涉及安全
+    return sorted(random.Random(seed).sample(judged, min(size, len(judged))))  # noqa: S311
+
+
+def render_review(
+    details_by_config: dict[str, list[dict]],
+    *,
+    only: Sequence[tuple[str, str]] | None = None,
+    title: str = "评测逐题复核",
+    with_human_boxes: bool = False,
+) -> str:
+    """给人看的复核稿：每题的问题、回答、引用的原文、裁判结论和理由。
+
+    only 给出时只列这些 (配置, 题号)。with_human_boxes 为真时，每题末尾留出人工判断的空位。
+    """
+    wanted = None if only is None else set(only)
+    out = [f"# {title}（仅本机，不进仓库）", ""]
     for label, rows in details_by_config.items():
+        rows = [r for r in rows if wanted is None or (label, r["id"]) in wanted]
+        if not rows:
+            continue
         out += [f"## {label}", ""]
         for r in rows:
             out += [f"### {r['id']}　{r['question']}", ""]
@@ -429,6 +471,14 @@ def render_review(details_by_config: dict[str, list[dict]]) -> str:
             out.append("")
             out.append("**参考要点**：" + "；".join(r["key_points"]))
             out.append("")
+            for item in r["cited"]:
+                page = f"，第 {item['page']} 页" if item["page"] else ""
+                out += [
+                    f"**引用 [{item['index']}]**（{item['doc']}{page}）：",
+                    "",
+                    item["content"],
+                    "",
+                ]
             for name, key in (("忠实度", "faithful"), ("正确率", "correct")):
                 v = r[key]
                 if v:
@@ -439,7 +489,10 @@ def render_review(details_by_config: dict[str, list[dict]]) -> str:
                 f"{x['doc']}（{x['score']:.3f}{'，含证据' if x['evidence_hit'] else ''}）"
                 for x in r["retrieved"]
             )
-            out += [f"- 检索前 {RECALL_K}：{top}", ""]
+            out.append(f"- 检索前 {RECALL_K}：{top}")
+            if with_human_boxes:
+                out += ["", "**人工判断**：忠实 [ ] 是 [ ] 否　　正确 [ ] 是 [ ] 否　　备注：", ""]
+            out.append("")
     return "\n".join(out)
 
 
@@ -664,6 +717,12 @@ def write_results(result: dict, out_dir: Path, report: Path | None) -> None:
         "summary.json": json.dumps(result["summary"], ensure_ascii=False, indent=2),
         "details.json": json.dumps(result["details"], ensure_ascii=False, indent=2),
         "review.md": render_review(result["details"]),
+        "review-sample.md": render_review(
+            result["details"],
+            only=pick_review_sample(result["details"]),
+            title=f"人工复核抽样（{REVIEW_SAMPLE_SIZE} 条）",
+            with_human_boxes=True,
+        ),
     }
     for name, text in files.items():
         path = out_dir / name
