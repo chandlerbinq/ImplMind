@@ -558,12 +558,12 @@ LIMIT :top_k;
 - **验收**：`docker compose --profile infra up -d` 启动 postgres 和 redis；Java、Python 服务在本机启动后健康检查通过；Flyway 建表成功；CI 绿色
 
 ### M1 AI 核心（第 2–3 周）
-- [ ] 三种文档解析器 + 切分 + Embedding 客户端
-- [ ] Worker 消费 Stream、重试、幂等
-- [ ] 向量检索（带 kbIds 过滤）、`/internal/retrieve`
-- [ ] 提示词、`/internal/chat` SSE、引用
-- [ ] 冒烟评测集：自己编写 5 份短文档 + 10 个已知答案的问题，`run_eval.py` 跑通
-- [ ] 真实文档到位后（最迟 M4 开始前）扩充到 30 条，跑出纯向量检索基线
+- [x] 三种文档解析器 + 切分 + Embedding 客户端
+- [x] Worker 消费 Stream、重试、幂等
+- [x] 向量检索（带 kbIds 过滤）、`/internal/retrieve`
+- [x] 提示词、`/internal/chat` SSE、引用
+- [x] 冒烟评测集，`run_eval.py` 跑通（实际用 5 份脱敏的真实文档，12 个有答案 + 3 个没有答案的问题，方法见 ADR 0008）
+- [ ] 真实文档到位后（最迟 M4 开始前）扩充到 30 条，跑出纯向量检索基线（纯向量基线已有，见 `docs/eval/m1-smoke-2026-12-11.md`；扩充到 30 条未做）
 - **验收**：命令行投递任务后可问答；冒烟评测报告存入 `docs/eval/`
 
 ### M2 Java 业务（第 4–5 周）
