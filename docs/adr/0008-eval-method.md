@@ -92,6 +92,6 @@ M1 只产出 Markdown 报告和本机的 JSON。`eval_run` 表由 Java 管理，
 ## 影响
 
 - `ARCHITECTURE.md` 12.2 同步：评测集字段、指标口径、报告与数据的边界、`eval_run` 推迟到 M4。
-- 新增目录（`.kiro/steering/structure.md` 的目录规范里没有）：`ai/app/chat/`（问答编排，M1 第 6 步）、`ai/devtools/`（开发工具）、`ai/eval/`（评测代码）；仓库外的数据目录 `/data/appdata/implmind/eval/`（文档、评测集、结果）。
+- 新增目录，已补进 `.kiro/steering/structure.md`：`ai/app/chat/`（问答编排，M1 第 6 步）、`ai/devtools/`（开发工具）；仓库外的数据目录 `/data/appdata/implmind/eval/`（文档、评测集、结果）。`ai/eval/` 原本就在目录规范里，只是评测集不再放在其中（`dataset.jsonl` 改在仓库外），注释已更新。
 - 每次完整评测会调用真实的 Embedding 和大模型 API（约 6.5 万 token 的量级）。费用和耗时由 `--no-judge`、`--repeat` 控制。
 - 评测代码只测接口层之下的服务（检索服务、问答服务），不经过 HTTP；Java 接入后的端到端评测放到 M2 以后。
