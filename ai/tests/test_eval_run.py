@@ -375,6 +375,23 @@ async def test_refusing_an_answerable_question_is_incorrect_without_asking_the_j
     assert judge.correctness_calls == [] and judge.faithfulness_calls == []
 
 
+async def test_a_partial_refusal_with_citations_is_still_judged() -> None:
+    """一个子问题找不到、另一个给出了带引用的步骤：不是"完全拒答"，要交给裁判逐条核对。"""
+    judge = FakeJudge(correct=Verdict(1, "要点齐全", {"covered": [True, True]}))
+    partial = gen("第一问：资料中没有找到相关信息。第二问：执行 rpm -e。[1]", citations=CITES)
+    results = await judge_pass(judge, [case("q01")], {"q01": [partial]})
+    assert results["q01"].correct is judge.correct
+    assert results["q01"].faithful is judge.faithful
+    assert judge.correctness_calls and judge.faithfulness_calls == [(partial.answer, ["引用原文"])]
+
+
+async def test_a_refusal_that_still_cites_something_is_not_scored_as_a_rule_based_zero() -> None:
+    judge = FakeJudge()
+    cited_refusal = gen(NO_RESULT_TEXT, citations=CITES)
+    await judge_pass(judge, [case("q01")], {"q01": [cited_refusal]})
+    assert len(judge.correctness_calls) == 1
+
+
 async def test_an_answer_without_citations_has_no_faithfulness_score() -> None:
     """用真实的 Judge：没有引用片段就无从核对，不调用裁判模型，也不计入忠实度。"""
 

@@ -237,7 +237,9 @@ async def judge_pass(
         if not case.answerable:
             # 没有答案的问题，正确做法就是拒答。用规则判断，不需要裁判模型
             judged.refusal_ok = refused
-        elif refused:
+        elif refused and not first.citations:
+            # 完全拒答：说了"没找到"，也没有任何引用。含拒答话术但给出了带引用内容的回答
+            # （比如两个子问题里只有一个找不到）不在此列，交给裁判逐条核对
             judged.correct = Verdict(0, "回答拒答，但知识库里有答案")
         else:
             judged.correct = await judge.correctness(case.question, first.answer, case.key_points)
