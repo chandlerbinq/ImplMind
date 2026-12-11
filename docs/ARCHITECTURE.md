@@ -2,7 +2,7 @@
 
 > 本文档是项目的唯一设计依据。开发中如需改动架构、接口契约或数据表，先修改本文档（并在 `docs/adr/` 记录原因），再改代码。
 >
-> 版本：v1.3　｜　定稿日期：2026-12　｜　变更记录见第 17 节
+> 版本：v1.4　｜　定稿日期：2026-12　｜　变更记录见第 17 节
 
 ---
 
@@ -134,7 +134,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 0 | 成功 | |
 | 40000–40099 | 参数错误 | 40001 参数校验失败 |
 | 40100–40199 | 认证 | 40101 未登录，40102 token 过期，40103 账号或密码错误 |
-| 40300–40399 | 权限 | 40301 无权访问该知识库 |
+| 40300–40399 | 权限 | 40300 无权限（角色不够，如 MEMBER 访问 ADMIN 接口），40301 无权访问该知识库 |
 | 40400–40499 | 资源不存在 | 40400 接口路径不存在，40401 文档不存在 |
 | 40500 | 请求方法不支持 | |
 | 40600 | 不支持请求的响应类型 | |
@@ -142,7 +142,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 41300 | 文件过大 | |
 | 41500 | 文件类型不支持 | 业务校验：上传文件的类型不在支持范围内 |
 | 41501 | 请求内容类型不支持 | 框架层：请求的 Content-Type 与接口要求不符 |
-| 42900 | 请求过于频繁 | |
+| 42900 | 请求过于频繁 | 问答限流；登录失败 5 次后账号锁定 15 分钟期间也返回它 |
 | 50000–50099 | 服务内部错误 | 50000 未预期的异常，50001 AI 服务不可用，50002 模型调用失败 |
 
 HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
@@ -155,10 +155,10 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 **认证**
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/login` | `{username, password}` → `{accessToken, refreshToken, expiresIn}` |
-| POST | `/auth/refresh` | `{refreshToken}` → 新 token 对 |
-| POST | `/auth/logout` | 作废 refreshToken |
-| GET | `/auth/me` | 当前用户信息与角色 |
+| POST | `/auth/login` | `{username, password}` → `{accessToken, refreshToken, expiresIn}`（`expiresIn` 是 access token 的有效秒数）。账号不存在、密码错误、账号被禁用统一返回 40103；锁定期间返回 42900 |
+| POST | `/auth/refresh` | `{refreshToken}` → 新 token 对，旧 refreshToken 同时作废（轮换）；无效或已用过的返回 40101 |
+| POST | `/auth/logout` | `{refreshToken}`，作废它；已签发的 access token 到期前仍有效（最长 30 分钟）。重复登出、无效的 token 也返回成功 |
+| GET | `/auth/me` | 当前用户信息与角色：`{id, username, displayName, email, systemRole}` |
 
 **用户（ADMIN）**
 | 方法 | 路径 | 说明 |
@@ -394,9 +394,10 @@ LIMIT :top_k;
 ---
 
 ## 8. 安全设计
-- 密码 BCrypt；登录失败 5 次锁定 15 分钟（Redis 计数）。
+- 密码 BCrypt，长度 8–72 字节；登录失败 5 次锁定 15 分钟（Redis 计数，按用户名，不存在的用户名同样计数；锁定期间返回 42900）。细节和取舍见 `docs/adr/0009-auth-and-permissions.md`。
+- access token 只含用户 id，不含角色；每个请求按用户 id 查一次用户，禁用账号和改角色立即生效。
 - 初始管理员：Java 启动时若 `sys_user` 表为空，用环境变量 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 创建 ADMIN 账号；表不为空则忽略。密码不写入 Flyway 脚本和 Git。
-- JWT：access token 30 分钟，refresh token 7 天，refresh token 存 Redis 以支持登出作废。
+- JWT：access token 30 分钟（HS256，`JWT_SECRET` 至少 32 字节，启动自检），refresh token 7 天，是不透明随机串，Redis 只存摘要，每次刷新轮换，以支持登出作废。
 - 所有 SQL 参数化；MyBatis 禁用 `${}` 拼接用户输入。
 - 上传校验见 7.1；存储路径不使用用户提供的文件名。
 - 密钥（数据库密码、JWT 密钥、INTERNAL_TOKEN、模型 API key）只通过环境变量注入；`.env` 不入库，只提交 `.env.example`。
@@ -621,6 +622,10 @@ LIMIT :top_k;
 ---
 
 ## 17. 变更记录
+
+### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`）
+- 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
+- Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
 
 ### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`、`0008-eval-method.md`）
 - 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
