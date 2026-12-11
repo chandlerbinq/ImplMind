@@ -124,3 +124,22 @@ def test_marked_chunks_are_still_cited_when_the_answer_also_mentions_not_found()
 def test_other_answers_without_markers_still_fall_back_to_all_chunks() -> None:
     answer = "资料中没有明确说明，但通常需要先重启服务。"  # 近似但不是固定话术
     assert [i["index"] for i in build_citations(answer, CHUNKS)] == [1, 2, 3]
+
+
+def test_an_absurdly_long_number_in_brackets_is_not_a_citation_and_does_not_raise() -> None:
+    """int() 对超过 4300 位的数字串会抛 ValueError；模型输出这样的标注不能让问答失败。"""
+    answer = "先执行 rpm -e。[1]" + "[" + "9" * 5000 + "]"
+    assert referenced_indexes(answer, 3) == [1]
+    assert referenced_indexes("[" + "9" * 5000 + "]", 3) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("见[000003]", [3]),  # 6 位以内照常解析
+        ("见[1234567]", []),  # 7 位：不是标注（也一定越界）
+        ("见[1,2222222]", []),  # 列表里有一个超长数字，整个标注不成立
+    ],
+)
+def test_marker_numbers_have_at_most_six_digits(answer: str, expected: list[int]) -> None:
+    assert referenced_indexes(answer, 3) == expected
