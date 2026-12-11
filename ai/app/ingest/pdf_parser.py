@@ -8,7 +8,8 @@ from collections import Counter
 
 import pymupdf
 
-from app.ingest.models import Block, ParsedDocument, ParseError
+from app.ingest.models import Block, PageLine, ParsedDocument, ParseError
+from app.ingest.pdf_noise import clean_pages
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ HEADING_MAX_CHARS = 60  # 标题行不会很长
 MAX_HEADING_LINE_RATIO = 0.25  # 被判为标题的行占全部行的比例超过这个值，说明推断不可靠
 
 
-def parse_pdf(data: bytes, doc_name: str) -> ParsedDocument:
+def parse_pdf(data: bytes, doc_name: str, *, clean_noise: bool = True) -> ParsedDocument:
     try:
         pdf = pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:  # noqa: BLE001  PyMuPDF 对损坏文件的异常类型很杂
@@ -42,6 +43,9 @@ def parse_pdf(data: bytes, doc_name: str) -> ParsedDocument:
         total_chars = sum(len(line.text) for page in pages for line in page)
         if total_chars < MIN_TOTAL_CHARS:
             raise ParseError("PDF 中提取不到文字，可能是扫描件（暂不支持），请上传可复制文字的版本")
+        if clean_noise:
+            # 在判断"是不是扫描件"之后、识别标题之前清洗：页眉、目录、封面不应影响标题推断
+            pages = _clean(pages)
 
         toc = [
             entry
@@ -72,17 +76,20 @@ def parse_pdf(data: bytes, doc_name: str) -> ParsedDocument:
 # ---------------------------------------------------------------------------
 
 
-class _Line:
-    __slots__ = ("size", "text")
+def _clean(pages: list[list[PageLine]]) -> list[list[PageLine]]:
+    result = clean_pages(pages)
+    if result.aborted:
+        logger.warning("PDF 噪声清洗会删除过半的文字，疑似规则误判，已放弃清洗")
+    elif result.removed:
+        # 只记录各类噪声删了多少行，不记录内容
+        logger.info("PDF 噪声清洗：%s", dict(result.removed))
+    return result.pages
 
-    def __init__(self, text: str, size: float) -> None:
-        self.text = text
-        self.size = size
 
-
-def _extract_page(page: pymupdf.Page) -> list[_Line]:
-    """按阅读顺序提取一页的文字行，每行带它最大的字号。"""
-    lines: list[_Line] = []
+def _extract_page(page: pymupdf.Page) -> list[PageLine]:
+    """按阅读顺序提取一页的文字行，每行带它最大的字号和纵向位置。"""
+    height = page.rect.height or 1.0
+    lines: list[PageLine] = []
     for block in page.get_text("dict", sort=True)["blocks"]:
         if block.get("type") != 0:  # 0 = 文本块；图片块忽略（本期不做图片内容理解）
             continue
@@ -91,7 +98,10 @@ def _extract_page(page: pymupdf.Page) -> list[_Line]:
             if not spans:
                 continue
             text = "".join(s["text"] for s in spans).strip()
-            lines.append(_Line(text, max(s["size"] for s in spans)))
+            _, top, _, bottom = line["bbox"]
+            lines.append(
+                PageLine(text, max(s["size"] for s in spans), top / height, bottom / height)
+            )
     return lines
 
 
@@ -106,7 +116,7 @@ def _is_valid_toc_entry(entry: list, page_count: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _blocks_from_toc(pages: list[list[_Line]], toc: list[list], doc_name: str) -> list[Block]:
+def _blocks_from_toc(pages: list[list[PageLine]], toc: list[list], doc_name: str) -> list[Block]:
     """每个书签管辖从它所在页到下一个书签之前的页面；每页产出一个块，块不跨页。
 
     块不跨页是为了让引用的页码准确：如果把一个跨多页的章节合并成一个块，之后切出的 chunk 会全部
@@ -152,7 +162,7 @@ def _strip_leading_title(text: str, path: tuple[str, ...]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _infer_headings(pages: list[list[_Line]]) -> set[tuple[int, int]] | None:
+def _infer_headings(pages: list[list[PageLine]]) -> set[tuple[int, int]] | None:
     """返回被判为标题的 (页索引, 行索引) 集合；推断不可靠时返回 None。"""
     all_lines = [line for page in pages for line in page]
     if not all_lines:
@@ -189,7 +199,7 @@ def _infer_headings(pages: list[list[_Line]]) -> set[tuple[int, int]] | None:
 
 
 def _blocks_from_lines(
-    pages: list[list[_Line]], headings: set[tuple[int, int]], doc_name: str
+    pages: list[list[PageLine]], headings: set[tuple[int, int]], doc_name: str
 ) -> list[Block]:
     sizes = sorted({round(pages[p][i].size, 1) for p, i in headings}, reverse=True)  # 越大层级越高
     level_of = {size: rank + 1 for rank, size in enumerate(sizes)}

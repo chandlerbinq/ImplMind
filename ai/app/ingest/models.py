@@ -17,6 +17,19 @@ class Block:
     page_no: int | None = None
 
 
+@dataclass(frozen=True)
+class PageLine:
+    """PDF 一页中的一行文字，带字号和它在页面上的纵向位置（相对值：0 是页面顶部，1 是底部）。
+
+    位置用来识别页眉页脚；字号用来推断标题。
+    """
+
+    text: str
+    size: float
+    y0: float = 0.5
+    y1: float = 0.5
+
+
 @dataclass
 class ParsedDocument:
     blocks: list[Block] = field(default_factory=list)

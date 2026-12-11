@@ -16,10 +16,16 @@ _PARSERS = {
 }
 
 
-def parse_document(data: bytes, file_type: str, file_name: str) -> ParsedDocument:
-    parser = _PARSERS.get(file_type.lower().lstrip("."))
+def parse_document(
+    data: bytes, file_type: str, file_name: str, *, clean_noise: bool = True
+) -> ParsedDocument:
+    kind = file_type.lower().lstrip(".")
+    parser = _PARSERS.get(kind)
     if parser is None:
         raise ParseError(f"不支持的文件类型：{file_type}")
+    if kind == "pdf":
+        # 噪声清洗目前只针对 PDF 的页面版式（docs/adr/0007-pdf-noise-cleaning.md）
+        return parse_pdf(data, document_title(file_name), clean_noise=clean_noise)
     return parser(data, document_title(file_name))
 
 
