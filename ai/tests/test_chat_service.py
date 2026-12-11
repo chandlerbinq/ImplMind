@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 
 import psycopg
@@ -12,6 +13,7 @@ from app.chat.service import (
     NO_RESULT_TEXT,
     ChatService,
 )
+from app.core.config import Settings
 from app.llm.chat import TokenDelta, Usage
 from app.llm.errors import EmbeddingError, LlmError, LlmTimeoutError
 from app.prompts.qa import HistoryMessage
@@ -19,6 +21,12 @@ from tests.fakes import CHUNK_TEXT, FakeLlm, FakeRetrieval, answer_script, chunk
 
 QUERY = "如何安装客户端-ZX9Q-查询"
 SECRET = CHUNK_TEXT
+
+
+def test_the_service_default_threshold_is_the_configured_default() -> None:
+    """两处默认值不能各改各的：配置里改了阈值，直接构造的服务也要一致。"""
+    default = inspect.signature(ChatService).parameters["relevance_threshold"].default
+    assert default == Settings.model_fields["relevance_threshold"].default
 
 
 async def run(service: ChatService, *, query=QUERY, kb_ids=(1,), history=()):

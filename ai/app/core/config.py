@@ -86,8 +86,9 @@ class Settings(BaseSettings):
     retrieve_top_k: int = 5  # /internal/retrieve 未指定 topK 时的默认值
     hnsw_ef_search: int = 100  # HNSW 查询时的候选队列长度：越大召回越高、越慢
     # 问答时只有余弦相似度不低于该值的切片进入提示词；一个都没有就不调用大模型。
-    # 0.3 是起点，第 7 步用真实文档和评测集校准（见 docs/eval/）
-    relevance_threshold: float = 0.3
+    # 0.45 由 M1 评测校准（docs/adr/0008-eval-method.md）：高于完全无关问题的得分（约 0.39），
+    # 低于所有含证据片段的得分（最低 0.512）。同领域但没有答案的问题得分与有答案的重叠，不靠它挡
+    relevance_threshold: float = 0.45
 
     @field_validator("relevance_threshold")
     @classmethod

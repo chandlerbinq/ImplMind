@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -180,7 +182,9 @@ def test_retrieval_settings_boundaries_are_accepted(field: str, value: int) -> N
 
 
 def test_relevance_threshold_default_matches_env_example() -> None:
-    assert make(internal_token="a" * 32).relevance_threshold == 0.3
+    assert make(internal_token="a" * 32).relevance_threshold == 0.45
+    example = (Path(__file__).resolve().parents[2] / ".env.example").read_text(encoding="utf-8")
+    assert "\nRELEVANCE_THRESHOLD=0.45\n" in example
 
 
 @pytest.mark.parametrize("value", [-0.01, 1.01, float("nan"), float("inf"), -1])

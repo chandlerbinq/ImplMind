@@ -39,7 +39,7 @@ class Generator(Protocol):
 
 class ChatService:
     def __init__(
-        self, retrieval: Retriever, llm: Generator, *, relevance_threshold: float = 0.3
+        self, retrieval: Retriever, llm: Generator, *, relevance_threshold: float = 0.45
     ) -> None:
         self._retrieval = retrieval
         self._llm = llm
