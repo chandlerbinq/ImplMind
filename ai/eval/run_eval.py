@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import random
+import re
 import sys
 import time
 from collections.abc import Sequence
@@ -40,6 +41,11 @@ from eval.metrics import (
 
 RETRIEVAL_DEPTH = 10  # MRR 看前 10 个，召回率看前 5 个
 RECALL_K = 5
+
+
+CASE_ID = re.compile(r"[a-z]{1,3}[0-9]{1,4}")  # q01、n01：编号会进入公开的报告，不能有含义
+CONFIG_LABEL = re.compile(r"[A-Za-z0-9_-]{1,32}")  # 同上
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class DatasetError(ValueError):
@@ -81,6 +87,8 @@ def load_dataset(path: Path) -> list[Case]:
         case_id, question = row.get("id"), row.get("question")
         if not isinstance(case_id, str) or not case_id.strip():
             raise DatasetError(f"第 {line_no} 行：缺少 id")
+        if not CASE_ID.fullmatch(case_id):
+            raise DatasetError(f"第 {line_no} 行：id 的格式必须是 q01、n01 这样的编号")
         if case_id in seen:
             raise DatasetError(f"第 {line_no} 行：id 重复")
         if not isinstance(question, str) or not question.strip():
@@ -240,7 +248,9 @@ async def judge_pass(
         elif refused and not first.citations:
             # 完全拒答：说了"没找到"，也没有任何引用。含拒答话术但给出了带引用内容的回答
             # （比如两个子问题里只有一个找不到）不在此列，交给裁判逐条核对
-            judged.correct = Verdict(0, "回答拒答，但知识库里有答案")
+            judged.correct = Verdict(
+                0, "回答拒答，但知识库里有答案", {"covered": [False] * len(case.key_points)}
+            )
         else:
             judged.correct = await judge.correctness(case.question, first.answer, case.key_points)
             cited = [c.get("content", "") for c in first.citations]
@@ -287,12 +297,16 @@ def summarize_config(
         for c in cases
         if not c.answerable and judged[c.id].refusal_ok is not None
     ]
-    failures = sum(
+    judge_failures = sum(
         1
         for c in cases
         for v in (judged[c.id].faithful, judged[c.id].correct)
         if v is not None and v.score is None
-    ) + sum(1 for c in cases if generations[c.id][0].error)
+    )
+    # 生成失败：报错，或者没有任何回答。这类问题没有回答可评，不进各指标的分母，但要单独列出
+    generation_failures = sum(
+        1 for c in cases if generations[c.id][0].error or not generations[c.id][0].answer.strip()
+    )
 
     llm_runs = [
         g for c in answerable for g in generations[c.id] if not g.error and not g.short_circuit
@@ -341,9 +355,11 @@ def summarize_config(
             "correctness": mean(correct),
             "correctness_n": len(correct),
             "coverage": mean(coverage),
+            "coverage_n": len(coverage),
             "refusal_ok": mean(1.0 if r else 0.0 for r in refusal),
             "refusal_n": len(refusal),
-            "judge_failures": failures,
+            "judge_failures": judge_failures,
+            "generation_failures": generation_failures,
         },
         "latency": {
             "retrieval_ms": _quantiles([o.retrieval_ms for o in retrievals.values()]),
@@ -594,6 +610,8 @@ def parse_config(value: str) -> tuple[str, str]:
     label, sep, kb = value.partition("=")
     if not sep or not label.strip() or not kb.strip():
         raise argparse.ArgumentTypeError("--config 的格式是 标签=知识库名称")
+    if not CONFIG_LABEL.fullmatch(label.strip()):
+        raise argparse.ArgumentTypeError("--config 的标签只能含字母、数字、_ 和 -，最长 32 个字符")
     return label.strip(), kb.strip()
 
 
@@ -737,11 +755,25 @@ def write_results(result: dict, out_dir: Path, report: Path | None) -> None:
         print(f"报告已写入 {report}")
 
 
+class OutputDirError(Exception):
+    """结果目录不能放在仓库里。"""
+
+
+def check_out_dir(path: Path) -> None:
+    """结果目录里有问题、回答和文档摘录。放在仓库里，迟早会被 git add 带进公开仓库。"""
+    resolved = path.resolve()
+    if resolved == REPO_ROOT or REPO_ROOT in resolved.parents:
+        raise OutputDirError(
+            "--out-dir 不能在仓库里面（里面有问题、回答和文档摘录），请换一个仓库外的目录"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        check_out_dir(args.out_dir)  # 先检查：别等跑完昂贵的评测才发现写不了
         result = asyncio.run(_run(args))
-    except (DatasetError, KnowledgeBaseNotFound) as exc:
+    except (DatasetError, KnowledgeBaseNotFound, OutputDirError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     write_results(result, args.out_dir, args.report)

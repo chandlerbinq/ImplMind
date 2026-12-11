@@ -12,6 +12,7 @@ from app.retrieval.search import RetrievedChunk
 from eval import run_eval
 from eval.judge import Judge, Verdict
 from eval.run_eval import (
+    REPO_ROOT,
     Case,
     DatasetError,
     Generation,
@@ -19,6 +20,7 @@ from eval.run_eval import (
     KnowledgeBaseNotFound,
     RetrievalOutcome,
     build_parser,
+    check_out_dir,
     details_for_review,
     evaluate,
     generate_once,
@@ -131,6 +133,28 @@ def test_load_dataset_rejects_malformed_rows(tmp_path: Path, row: object, expect
     path = write_dataset(tmp_path, good_row("q01"), row)
     with pytest.raises(DatasetError, match=expected):
         load_dataset(path)
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    ["客户A-部署手册", "Q01", "q", "01", "q12345", "abcd1", "q_01", "q01 ", "q-1", "../q01"],
+)
+def test_case_ids_must_be_plain_numbers_because_they_reach_the_public_report(
+    tmp_path: Path, bad_id: str
+) -> None:
+    with pytest.raises(DatasetError, match="id 的格式必须是 q01、n01 这样的编号"):
+        load_dataset(write_dataset(tmp_path, good_row(bad_id)))
+
+
+def test_an_invalid_case_id_is_not_echoed_in_the_error(tmp_path: Path) -> None:
+    with pytest.raises(DatasetError) as info:
+        load_dataset(write_dataset(tmp_path, good_row("客户A-部署手册")))
+    assert "客户A" not in str(info.value)
+
+
+@pytest.mark.parametrize("good_id", ["q1", "q01", "n03", "ab12", "abc1234"])
+def test_plain_case_ids_are_accepted(tmp_path: Path, good_id: str) -> None:
+    assert load_dataset(write_dataset(tmp_path, good_row(good_id)))[0].id == good_id
 
 
 def test_dataset_errors_never_echo_the_row_content(tmp_path: Path) -> None:
@@ -392,6 +416,15 @@ async def test_a_refusal_that_still_cites_something_is_not_scored_as_a_rule_base
     assert len(judge.correctness_calls) == 1
 
 
+async def test_a_full_refusal_covers_none_of_the_key_points() -> None:
+    results = await judge_pass(
+        FakeJudge(), [case("q01", key_points=("一", "二", "三"))], {"q01": [gen(NO_RESULT_TEXT)]}
+    )
+    verdict = results["q01"].correct
+    assert verdict is not None and verdict.score == 0
+    assert verdict.detail == {"covered": [False, False, False]}
+
+
 async def test_an_answer_without_citations_has_no_faithfulness_score() -> None:
     """用真实的 Judge：没有引用片段就无从核对，不调用裁判模型，也不计入忠实度。"""
 
@@ -454,7 +487,7 @@ def scenario():
     }
     judged = {
         "q01": Judged(Verdict(1, ""), Verdict(1, "", {"covered": [True, True, False]})),
-        "q02": Judged(None, Verdict(0, "拒答", {})),
+        "q02": Judged(None, Verdict(0, "拒答", {"covered": [False, False]})),
         "n01": Judged(refusal_ok=True),
     }
     return cases, retrievals, generations, judged
@@ -476,10 +509,13 @@ def test_summarize_config_computes_every_metric() -> None:
         "faithfulness_n": 1,
         "correctness": 0.5,
         "correctness_n": 2,
-        "coverage": pytest.approx(2 / 3),  # 只有 q01 有逐条覆盖情况：三条要点覆盖了两条
+        # q01 三条要点覆盖了两条；q02 完全拒答，两条要点都没覆盖，同样进分母
+        "coverage": pytest.approx(1 / 3),
+        "coverage_n": 2,
         "refusal_ok": 1.0,
         "refusal_n": 1,
         "judge_failures": 0,
+        "generation_failures": 0,
     }
 
 
@@ -539,7 +575,8 @@ def test_judge_and_generation_failures_are_counted() -> None:
     generations["n01"][0] = Generation(error="50002 模型调用失败")
     judged["n01"] = Judged()
     s = summarize_config("c", True, 1, cases, retrievals, generations, judged)
-    assert s["answers"]["judge_failures"] == 3  # 两次评判失败 + 一次生成失败
+    assert s["answers"]["judge_failures"] == 2  # 两次评判失败
+    assert s["answers"]["generation_failures"] == 1  # 一次生成失败，另外单列
     assert s["answers"]["faithfulness"] is None and s["answers"]["faithfulness_n"] == 0
     assert s["answers"]["correctness"] == 0.0 and s["answers"]["correctness_n"] == 1
     assert s["answers"]["refusal_ok"] is None and s["answers"]["refusal_n"] == 0
@@ -571,7 +608,8 @@ def test_verdicts_of_unanswerable_questions_never_count_towards_faithfulness_or_
     s = summarize_config("c", True, 1, cases, retrievals, generations, judged)
     assert (s["answers"]["faithfulness"], s["answers"]["faithfulness_n"]) == (1.0, 1)
     assert (s["answers"]["correctness"], s["answers"]["correctness_n"]) == (0.5, 2)
-    assert s["answers"]["coverage"] == pytest.approx(2 / 3)
+    assert s["answers"]["coverage"] == pytest.approx(1 / 3)
+    assert s["answers"]["coverage_n"] == 2
 
 
 def test_per_question_separates_document_hits_from_evidence_hits_within_the_top_five() -> None:
@@ -591,6 +629,42 @@ def test_per_question_separates_document_hits_from_evidence_hits_within_the_top_
     assert q1["rr_evidence"] == pytest.approx(1 / 6)
     assert (q2["doc_hit5"], q2["evidence_hit5"]) == (True, True)
     assert s["retrieval"]["recall5_doc"] == 1.0 and s["retrieval"]["recall5_evidence"] == 0.5
+
+
+def test_a_failed_generation_leaves_every_denominator_and_is_listed_on_its_own() -> None:
+    cases, retrievals, generations, judged = scenario()
+    generations["q01"] = [Generation(error="50002 模型调用失败")]
+    judged["q01"] = Judged()
+    s = summarize_config("c", True, 1, cases, retrievals, generations, judged)
+    a = s["answers"]
+    assert a["generation_failures"] == 1 and a["judge_failures"] == 0
+    # q01 不在忠实度、正确率、覆盖率的分母里：只剩 q02（完全拒答，记 0）
+    assert (a["faithfulness"], a["faithfulness_n"]) == (None, 0)
+    assert (a["correctness"], a["correctness_n"]) == (0.0, 1)
+    assert (a["coverage"], a["coverage_n"]) == (0.0, 1)
+
+
+def test_an_error_after_a_partial_answer_is_a_generation_failure_too() -> None:
+    cases, retrievals, generations, judged = scenario()
+    generations["q01"] = [Generation(answer="说到一半", error="50002 模型调用失败")]
+    judged["q01"] = Judged()
+    s = summarize_config("c", True, 1, cases, retrievals, generations, judged)
+    assert s["answers"]["generation_failures"] == 1
+
+
+def test_coverage_only_counts_verdicts_that_say_which_points_were_covered() -> None:
+    cases, retrievals, generations, judged = scenario()
+    judged["q02"] = Judged(None, Verdict(1, "正确", {}))  # 评了分，但没有给出逐条覆盖情况
+    a = summarize_config("c", True, 1, cases, retrievals, generations, judged)["answers"]
+    assert a["correctness_n"] == 2 and a["coverage_n"] == 1
+
+
+def test_an_empty_answer_without_an_error_is_a_generation_failure_too() -> None:
+    cases, retrievals, generations, judged = scenario()
+    generations["q01"] = [Generation(answer="  \n")]
+    judged["q01"] = Judged()
+    s = summarize_config("c", True, 1, cases, retrievals, generations, judged)
+    assert s["answers"]["generation_failures"] == 1
 
 
 def test_unknown_token_usage_is_left_out_of_the_average() -> None:
@@ -922,6 +996,14 @@ def test_parse_config() -> None:
             parse_config(bad)
 
 
+@pytest.mark.parametrize("bad", ["客户A=kb", "a b=kb", "a/b=kb", "x" * 33 + "=kb", "a.b=kb"])
+def test_config_labels_reach_the_public_report_so_their_format_is_restricted(bad: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match="标签只能含"):
+        parse_config(bad)
+    assert parse_config("x" * 32 + "=kb")[0] == "x" * 32
+    assert parse_config("Clean-On_2=kb")[0] == "Clean-On_2"
+
+
 def test_parse_clean_noise() -> None:
     assert parse_clean_noise("clean_on:on") == ("clean_on", True)
     assert parse_clean_noise("clean_off:off") == ("clean_off", False)
@@ -1054,6 +1136,37 @@ def test_main_reports_expected_errors_without_a_traceback(
     assert code == 2
     assert f"错误：{error}" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_the_output_directory_may_not_be_inside_the_repository(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    async def must_not_run(args):
+        raise AssertionError("评测不应该开始：结果目录不合法")
+
+    monkeypatch.setattr(run_eval, "_run", must_not_run)
+    for inside in (REPO_ROOT, REPO_ROOT / "docs" / "eval", REPO_ROOT / "ai" / "new-dir"):
+        code = main(["--dataset", "d.jsonl", "--config", "a=kb", "--out-dir", str(inside)])
+        assert code == 2
+        assert "--out-dir 不能在仓库里面" in capsys.readouterr().err
+    assert not (REPO_ROOT / "ai" / "new-dir").exists()
+
+
+def test_a_relative_output_directory_is_resolved_before_the_check(monkeypatch, capsys) -> None:
+    async def must_not_run(args):
+        raise AssertionError("评测不应该开始")
+
+    monkeypatch.setattr(run_eval, "_run", must_not_run)
+    monkeypatch.chdir(REPO_ROOT / "ai")
+    assert main(["--dataset", "d", "--config", "a=kb", "--out-dir", "results"]) == 2
+    assert main(["--dataset", "d", "--config", "a=kb", "--out-dir", "../results"]) == 2
+
+
+def test_outside_directories_are_fine_even_when_the_name_starts_like_the_repository(
+    tmp_path: Path,
+) -> None:
+    check_out_dir(tmp_path / "out")
+    check_out_dir(REPO_ROOT.parent / (REPO_ROOT.name + "-results"))  # 同前缀的兄弟目录不是仓库
 
 
 def test_main_lets_unexpected_errors_through(tmp_path: Path, monkeypatch) -> None:

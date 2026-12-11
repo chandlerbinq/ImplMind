@@ -35,10 +35,16 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
 
 
 def _compare_table(configs: list[dict]) -> str:
-    def cell(config: dict, group: str, key: str, fmt=pct, target=None) -> str:
+    def cell(config: dict, group: str, key: str, fmt=pct, target=None, n_key=None) -> str:
         value = config.get(group, {}).get(key)
         text = fmt(value)
+        n = config.get(group, {}).get(n_key) if n_key else None
+        if n is not None:
+            text += f"（n={n}）"
         return text + (_mark(value, target) if target is not None else "")
+
+    def count(config: dict, key: str) -> str:
+        return str(config.get("answers", {}).get(key, 0))
 
     rows = [
         ["切片数", *[str(c.get("chunks", "—")) for c in configs]],
@@ -54,12 +60,28 @@ def _compare_table(configs: list[dict]) -> str:
         ["MRR（证据级）", *[cell(c, "retrieval", "mrr_evidence", num) for c in configs]],
         [
             "忠实度",
-            *[cell(c, "answers", "faithfulness", target=TARGETS["faithfulness"]) for c in configs],
+            *[
+                cell(
+                    c,
+                    "answers",
+                    "faithfulness",
+                    target=TARGETS["faithfulness"],
+                    n_key="faithfulness_n",
+                )
+                for c in configs
+            ],
         ],
-        ["答案正确率", *[cell(c, "answers", "correctness") for c in configs]],
-        ["要点覆盖率", *[cell(c, "answers", "coverage") for c in configs]],
-        ["无答案问题的拒答正确率", *[cell(c, "answers", "refusal_ok") for c in configs]],
-        ["裁判失败次数", *[str(c.get("answers", {}).get("judge_failures", 0)) for c in configs]],
+        [
+            "答案正确率",
+            *[cell(c, "answers", "correctness", n_key="correctness_n") for c in configs],
+        ],
+        ["要点覆盖率", *[cell(c, "answers", "coverage", n_key="coverage_n") for c in configs]],
+        [
+            "无答案问题的拒答正确率",
+            *[cell(c, "answers", "refusal_ok", n_key="refusal_n") for c in configs],
+        ],
+        ["裁判失败次数", *[count(c, "judge_failures") for c in configs]],
+        ["生成失败次数", *[count(c, "generation_failures") for c in configs]],
     ]
     return _table(
         [

@@ -39,6 +39,11 @@ def config(label: str = "clean_on", clean_noise: bool = True, **overrides) -> di
             "coverage": 0.8333,
             "refusal_ok": 0.6667,
             "judge_failures": 2,
+            "generation_failures": 1,
+            "faithfulness_n": 12,
+            "correctness_n": 12,
+            "coverage_n": 11,
+            "refusal_n": 3,
         },
         "latency": {
             "retrieval_ms": {"p50": 400.0, "p95": 900.0, "n": 15},
@@ -146,6 +151,7 @@ def test_comparison_table_has_one_column_per_config_with_its_noise_switch() -> N
     assert "| 指标 | clean_on（清洗开） | clean_off（清洗关） |" in text
     assert "| 切片数 | 96 | 114 |" in text
     assert "| 裁判失败次数 | 2 | 2 |" in text
+    assert "| 生成失败次数 | 1 | 1 |" in text
 
 
 def test_metric_values_land_in_the_right_rows() -> None:
@@ -207,7 +213,7 @@ def test_a_missing_metric_gets_no_mark() -> None:
     cfg["answers"]["faithfulness"] = None
     text = render_report(make_summary(configs=[cfg]))
     row = next(line for line in text.splitlines() if line.startswith("| 忠实度"))
-    assert row.rstrip().endswith("— |")
+    assert row.rstrip().endswith("—（n=12） |")  # 没有数值，也就没有 ✅/❌
 
 
 def test_latency_table_shows_percentiles_and_sample_counts() -> None:
@@ -346,3 +352,43 @@ def test_a_recommended_threshold_of_zero_is_still_reported() -> None:
 def test_the_threshold_section_names_the_config_it_was_calibrated_on() -> None:
     text = render_report(make_summary(threshold_config_label="clean_off"))
     assert "## 相关度阈值校准（基于 clean_off）" in text
+
+
+# ------------------------------------------------------------------ 样本数
+
+
+def test_every_answer_metric_shows_the_number_of_answers_behind_it() -> None:
+    cfg = config()
+    cfg["answers"].update(faithfulness_n=11, correctness_n=12, coverage_n=10, refusal_n=3)
+    text = render_report(make_summary(configs=[cfg]))
+    rows = {line.split("|")[1].strip(): line for line in text.splitlines() if line.startswith("| ")}
+    assert "（n=11）" in rows["忠实度"]
+    assert "（n=12）" in rows["答案正确率"]
+    assert "（n=10）" in rows["要点覆盖率"]
+    assert "（n=3）" in rows["无答案问题的拒答正确率"]
+    assert "n=" not in rows["检索召回率@5（文档级，设计文档定义）"]
+
+
+def test_the_target_mark_still_comes_last_after_the_sample_size() -> None:
+    cfg = config()
+    cfg["answers"]["faithfulness"] = 0.95
+    row = next(
+        line for line in render_report(make_summary(configs=[cfg])).splitlines()
+        if line.startswith("| 忠实度")
+    )  # fmt: skip
+    assert row.rstrip().endswith("（n=12） ✅ |")
+
+
+def test_failures_are_listed_separately_for_the_judge_and_the_generation() -> None:
+    cfg = config()
+    cfg["answers"].update(judge_failures=3, generation_failures=5)
+    text = render_report(make_summary(configs=[cfg]))
+    assert "| 裁判失败次数 | 3 |" in text and "| 生成失败次数 | 5 |" in text
+
+
+def test_a_sample_size_of_zero_is_shown_not_hidden() -> None:
+    cfg = config()
+    cfg["answers"].update(faithfulness=None, faithfulness_n=0)
+    text = render_report(make_summary(configs=[cfg]))
+    row = next(line for line in text.splitlines() if line.startswith("| 忠实度"))
+    assert "—（n=0）" in row
