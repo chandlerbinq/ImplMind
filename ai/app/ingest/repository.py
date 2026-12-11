@@ -6,7 +6,7 @@
   - document：status、chunk_count、error_msg
 其余表只读。所有写库的 SQL 都集中在本文件，便于审查；
 tests/test_ingest_repository.py 里有一个静态测试把这条边界锁住，
-M1 后面还会在数据库角色层面再强制一次。
+数据库角色层面的强制（Python 专用角色）排在 M2，由 Java 侧的 Flyway 脚本创建。
 
 所有 SQL 都参数化。状态更新全部带 WHERE status = 原状态 的条件（5.7），这让重复投递、重复消费、
 多个 Worker 并发时的结果是确定的，而不是互相覆盖。

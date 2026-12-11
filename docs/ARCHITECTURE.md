@@ -573,6 +573,7 @@ LIMIT :top_k;
 - [ ] 上传校验、存储、事务后投递、补偿投递定时任务、文档状态机
 - [ ] 会话、SSE 转发与消息落库、反馈
 - [ ] 限流、权限缓存
+- [ ] Python 专用的数据库角色 `implmind_ai`（Flyway V2 脚本创建）：`chunk` 可读写，`document`、`ingest_task` 只能更新状态相关的列，其余表只读；Python 改用该角色连接（ADR 0003 的遗留项，M1 没有做：角色要由 Java 侧的 Flyway 脚本创建）
 - [ ] 集成测试：越权、重复上传、SSE
 - **验收**：通过接口文档走通全部流程；越权测试通过
 
@@ -629,6 +630,7 @@ LIMIT :top_k;
 - 切分：PDF 噪声清洗（7.2）。
 - 问答：`RELEVANCE_THRESHOLD` 默认值由 0.3 改为 0.45（7.3，`.env.example`）。
 - 入库：补充"次数耗尽后的收尾"（5.6）：崩溃或写失败状态出错后，任务和文档不再永久停在 `PROCESSING`。
+- 数据库角色：ADR 0003 记在 M1 的"Python 专用受限角色"推迟到 M2（14）。M1 的写权限边界只靠代码层：写库 SQL 集中在 `repository.py`，加一个静态测试。
 - 评测：数据放在仓库外；评测集字段改为 `sources, evidence, key_points`；召回率并列文档级和证据级；忠实度只核对引用片段；增加拒答正确率；定义首 token 的计时口径和 P95 算法；增加阈值校准；M1 不写 `eval_run` 表（12.2、10.3）。
 
 ### v1.2（M0 实现同步，见 `docs/adr/0003-m0-implementation-conventions.md`）
