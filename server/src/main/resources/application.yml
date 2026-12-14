@@ -9,6 +9,11 @@ spring:
     username: ${POSTGRES_USER:implmind}
     # 密码没有默认值：缺失时启动失败，而不是带着空密码运行
     password: ${POSTGRES_PASSWORD}
+  servlet:
+    multipart:
+      # 上传大小要三处一致（ARCHITECTURE.md 7.1）：Nginx、这里、业务校验 UPLOAD_MAX_SIZE_MB
+      max-file-size: 50MB
+      max-request-size: 51MB
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -27,6 +32,11 @@ implmind:
     # 初始管理员，仅在用户表为空时使用
     admin-username: ${ADMIN_USERNAME:admin}
     admin-password: ${ADMIN_PASSWORD:}
+  upload:
+    dir: ${UPLOAD_DIR:/data/appdata/implmind/uploads}
+    max-size-mb: ${UPLOAD_MAX_SIZE_MB:50}
+  ingest:
+    stream: ${INGEST_STREAM:implmind:ingest}
 
 mybatis-plus:
   global-config:

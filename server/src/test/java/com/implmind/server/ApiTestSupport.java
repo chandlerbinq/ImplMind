@@ -19,7 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -96,7 +96,8 @@ public abstract class ApiTestSupport {
     assertThat(read(result, "$.traceId")).isEqualTo(result.getResponse().getHeader("X-Trace-Id"));
   }
 
-  protected MvcResult send(MockHttpServletRequestBuilder request, String bearer, Object body)
+  protected MvcResult send(
+      AbstractMockHttpServletRequestBuilder<?> request, String bearer, Object body)
       throws Exception {
     if (bearer != null) {
       request.header("Authorization", "Bearer " + bearer);

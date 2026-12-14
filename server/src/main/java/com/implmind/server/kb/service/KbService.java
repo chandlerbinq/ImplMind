@@ -8,6 +8,7 @@ import com.implmind.server.common.exception.ErrorCode;
 import com.implmind.server.common.response.PageResponse;
 import com.implmind.server.document.entity.IngestTask;
 import com.implmind.server.document.mapper.IngestTaskMapper;
+import com.implmind.server.document.service.IngestPublisher;
 import com.implmind.server.kb.KbRole;
 import com.implmind.server.kb.dto.CreateKbRequest;
 import com.implmind.server.kb.dto.KbView;
@@ -34,6 +35,7 @@ public class KbService {
   private final KbMemberMapper members;
   private final IngestTaskMapper tasks;
   private final KbAccessService access;
+  private final IngestPublisher publisher;
   private final TransactionTemplate tx;
 
   public KbService(
@@ -41,11 +43,13 @@ public class KbService {
       KbMemberMapper members,
       IngestTaskMapper tasks,
       KbAccessService access,
+      IngestPublisher publisher,
       PlatformTransactionManager txManager) {
     this.knowledgeBases = knowledgeBases;
     this.members = members;
     this.tasks = tasks;
     this.access = access;
+    this.publisher = publisher;
     this.tx = new TransactionTemplate(txManager);
   }
 
@@ -104,14 +108,14 @@ public class KbService {
     return KbView.of(kb, role);
   }
 
-  /** 软删除，并在同一个事务里写一条 delete_kb 任务（异步清理 chunk）。投递到 Stream 由第 4 步的投递和补偿任务负责。 */
+  /** 软删除，并在同一个事务里写一条 delete_kb 任务（异步清理 chunk）。提交之后立刻投递；投递失败由补偿任务重新投递 （ADR 0012）。 */
   public void delete(long id) {
+    IngestTask task = new IngestTask();
     tx.executeWithoutResult(status -> {
       // 软删除只更新还没删除的行：两个请求同时删除，只有一个能得到 1
       if (knowledgeBases.deleteById(id) == 0) {
         throw new BusinessException(ErrorCode.KB_NOT_FOUND);
       }
-      IngestTask task = new IngestTask();
       task.setKbId(id);
       task.setAction("delete_kb");
       tasks.insert(task);
@@ -119,6 +123,7 @@ public class KbService {
     // 事务提交之后再读成员：kb_member 不删，所以读到的是全部成员，包括在删除提交之前刚加入的人。
     // 在事务里读的话，刚好在这个间隙加入并已经缓存了权限的人会漏掉，最多多留 10 分钟的访问权
     access.invalidate(members.findUserIdsByKb(id));
+    publisher.publish(task.getId());
     log.info("删除知识库 kbId={}", id);
   }
 

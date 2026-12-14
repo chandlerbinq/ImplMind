@@ -394,7 +394,7 @@ class KbIntegrationTest extends ApiTestSupport {
     assertThat(task.get("status")).isEqualTo("PENDING");
     assertThat(task.get("kb_id")).isEqualTo(kb);
     assertThat(task.get("doc_id")).isNull();
-    assertThat(task.get("published_at")).isNull();
+    assertThat(task.get("published_at")).isNotNull(); // 提交之后立刻投递（ADR 0012）
     assertThat(task.get("attempts")).isEqualTo(0);
     // 缓存在提交之后失效：成员立刻看不到了
     assertThat(kbNames(mgr)).isEmpty();

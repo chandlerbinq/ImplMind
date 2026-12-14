@@ -1,0 +1,55 @@
+package com.implmind.server.document;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class DocumentPropertiesTest {
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1, 51, 1000})
+  void theUploadLimitMustBeBetween1And50(int mb) {
+    assertThatThrownBy(() -> new UploadProperties(Path.of("/x"), mb))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("UPLOAD_MAX_SIZE_MB");
+  }
+
+  @Test
+  void theUploadLimitBoundsAreAccepted() {
+    assertThat(new UploadProperties(Path.of("/x"), 1).maxBytes()).isEqualTo(1024 * 1024);
+    assertThat(new UploadProperties(Path.of("/x"), 50).maxBytes()).isEqualTo(50L * 1024 * 1024);
+  }
+
+  @Test
+  void theUploadDirectoryIsRequired() {
+    assertThatThrownBy(() -> new UploadProperties(null, 50))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("UPLOAD_DIR");
+  }
+
+  @Test
+  void ingestSettingsMustBeUsable() {
+    Duration five = Duration.ofMinutes(5);
+    Duration one = Duration.ofMinutes(1);
+    for (String stream : new String[] {null, "", "  "}) {
+      assertThatThrownBy(() -> new IngestProperties(stream, 10, five, one, 100))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+    assertThatThrownBy(() -> new IngestProperties("s", 0, five, one, 100))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new IngestProperties("s", 10, five, one, 0))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new IngestProperties("s", 10, Duration.ZERO, one, 100))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new IngestProperties("s", 10, five, Duration.ofSeconds(-1), 100))
+        .isInstanceOf(IllegalArgumentException.class);
+    // 补偿的最小等待时间可以为 0（测试里用），其余边界值合法
+    assertThat(new IngestProperties("s", 1, Duration.ofMillis(1), Duration.ZERO, 1).stream())
+        .isEqualTo("s");
+  }
+}
