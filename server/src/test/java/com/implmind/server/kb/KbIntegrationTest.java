@@ -1,6 +1,7 @@
 package com.implmind.server.kb;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -9,6 +10,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.implmind.server.ApiTestSupport;
+import com.implmind.server.common.exception.BusinessException;
+import com.implmind.server.common.exception.ErrorCode;
 import com.implmind.server.kb.mapper.KbMemberMapper;
 import com.implmind.server.kb.mapper.KnowledgeBaseMapper;
 import com.implmind.server.kb.service.KbAccessCache;
@@ -226,6 +229,23 @@ class KbIntegrationTest extends ApiTestSupport {
     assertThat(read(result, "$.data.createdBy")).isEqualTo(Long.toString(rootId));
     assertThat(read(result, "$.data.createdAt")).isNotEqualTo("null");
     assertThat(kbNames(admin)).contains("Customer A");
+  }
+
+  @Test
+  void optionalFieldsAreTrimmedOnCreateAndUpdate() throws Exception {
+    MvcResult created =
+        createKbVia(
+            admin, Map.of("name", "Trim", "description", "  desc  ", "customerName", "  ACME  "));
+    assertThat(read(created, "$.data.description")).isEqualTo("desc");
+    assertThat(read(created, "$.data.customerName")).isEqualTo("ACME");
+
+    MvcResult updated =
+        updateKb(
+            admin,
+            Long.parseLong(read(created, "$.data.id")),
+            Map.of("description", " d2 ", "customerName", " C2 "));
+    assertThat(read(updated, "$.data.description")).isEqualTo("d2");
+    assertThat(read(updated, "$.data.customerName")).isEqualTo("C2");
   }
 
   @Test
@@ -675,6 +695,36 @@ class KbIntegrationTest extends ApiTestSupport {
     assertThat(kbNames(admin)).containsExactly("Main", "Fresh");
     assertThat(redis.keys("kbacc*:" + rootId + "*")).isEmpty();
     assertThat(redis.keys("kbacc-ver:" + rootId)).isEmpty();
+  }
+
+  @Test
+  void anAdminIsManagerOfEveryKnowledgeBaseThatIsNotDeleted() throws Exception {
+    long gone = createKb("Gone");
+    jdbc.update("UPDATE knowledge_base SET deleted = true WHERE id = ?", gone);
+    long second = createKb("Second");
+
+    Map<Long, KbRole> roles = access.accessible(authUser(rootId, "ADMIN"));
+
+    assertThat(roles).containsOnlyKeys(kb, second);
+    assertThat(roles.values()).containsOnly(KbRole.MANAGER);
+  }
+
+  @Test
+  void requireMemberAcceptsViewersManagersAndAdminsAndRefusesEveryoneElse() throws Exception {
+    AuthUser viewerUser = authUser(viewerId, "MEMBER");
+
+    assertThat(access.requireMember(viewerUser, kb)).isEqualTo(KbRole.VIEWER);
+    assertThat(access.requireMember(authUser(mgrId, "MEMBER"), kb)).isEqualTo(KbRole.MANAGER);
+    assertThat(access.requireMember(authUser(rootId, "ADMIN"), kb)).isEqualTo(KbRole.MANAGER);
+    assertThatThrownBy(() -> access.requireMember(authUser(outsiderId, "MEMBER"), kb))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.KB_ACCESS_DENIED));
+    assertThatThrownBy(() -> access.requireManager(viewerUser, kb))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.KB_ACCESS_DENIED));
+    assertThat(access.requireManager(authUser(mgrId, "MEMBER"), kb)).isEqualTo(KbRole.MANAGER);
   }
 
   @Test
