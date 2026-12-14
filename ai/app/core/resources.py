@@ -35,13 +35,13 @@ def _is_blank(value: SecretStr | str | None) -> bool:
     if value is None:
         return True
     text = value.get_secret_value() if isinstance(value, SecretStr) else value
-    return not text.strip()  # 空串也算缺失：`POSTGRES_PASSWORD=` 得到的是空串而不是 None
+    return not text.strip()  # 空串也算缺失：`AI_DB_PASSWORD=` 得到的是空串而不是 None
 
 
 def missing_settings(settings: Settings) -> list[str]:
     """API 进程运行必需、但没有默认值的配置。只返回变量名，不涉及值。"""
     required = {
-        "POSTGRES_PASSWORD": settings.postgres_password,
+        "AI_DB_PASSWORD": settings.ai_db_password,
         "EMBEDDING_API_KEY": settings.embedding_api_key,
         "LLM_API_KEY": settings.llm_api_key,
         "LLM_MODEL": settings.llm_model,

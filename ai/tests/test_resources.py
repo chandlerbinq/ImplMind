@@ -55,7 +55,7 @@ async def wait_for_connection_count(conninfo: str, expected: int, timeout: float
 
 
 COMPLETE = dict(
-    postgres_password="p", embedding_api_key="k", llm_api_key="l", llm_model="m"
+    ai_db_password="p", embedding_api_key="k", llm_api_key="l", llm_model="m"
 )  # fmt: skip
 
 
@@ -70,7 +70,7 @@ def test_nothing_is_missing_when_everything_is_set() -> None:
 def test_missing_settings_lists_names_only() -> None:
     s = Settings(internal_token=TEST_TOKEN, _env_file=None)  # type: ignore[call-arg]
     assert missing_settings(s) == [
-        "POSTGRES_PASSWORD",
+        "AI_DB_PASSWORD",
         "EMBEDDING_API_KEY",
         "LLM_API_KEY",
         "LLM_MODEL",
@@ -81,7 +81,7 @@ def test_missing_settings_lists_names_only() -> None:
 @pytest.mark.parametrize(
     ("field", "name"),
     [
-        ("postgres_password", "POSTGRES_PASSWORD"),
+        ("ai_db_password", "AI_DB_PASSWORD"),
         ("embedding_api_key", "EMBEDDING_API_KEY"),
         ("llm_api_key", "LLM_API_KEY"),
         ("llm_model", "LLM_MODEL"),
@@ -95,14 +95,14 @@ async def test_startup_fails_with_a_clear_message_when_config_is_missing(
     settings: Settings,
 ) -> None:
     with pytest.raises(
-        RuntimeError, match="POSTGRES_PASSWORD.*EMBEDDING_API_KEY.*LLM_API_KEY.*LLM_MODEL"
+        RuntimeError, match="AI_DB_PASSWORD.*EMBEDDING_API_KEY.*LLM_API_KEY.*LLM_MODEL"
     ):
         async with open_resources(settings):
             pytest.fail("不应该启动成功")
 
 
 async def test_missing_config_message_never_contains_secret_values() -> None:
-    s = Settings(internal_token=TEST_TOKEN, postgres_password="pw-ZX9Q-secret", _env_file=None)  # type: ignore[call-arg]
+    s = Settings(internal_token=TEST_TOKEN, ai_db_password="pw-ZX9Q-secret", _env_file=None)  # type: ignore[call-arg]
     with pytest.raises(RuntimeError) as exc_info:
         async with open_resources(s):
             pass
@@ -258,7 +258,7 @@ async def test_lifespan_makes_retrieval_available_then_withdraws_it(pg_settings:
 
 
 async def test_failed_startup_does_not_leave_a_half_ready_app(settings: Settings) -> None:
-    app = create_app(settings)  # 缺少 POSTGRES_PASSWORD 等
+    app = create_app(settings)  # 缺少 AI_DB_PASSWORD 等
     with pytest.raises(RuntimeError, match="缺少必填配置"):
         async with app.router.lifespan_context(app):
             pytest.fail("不应该启动成功")

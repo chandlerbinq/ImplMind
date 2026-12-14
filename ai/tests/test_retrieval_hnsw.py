@@ -137,6 +137,8 @@ def corpus(pg_container: PostgresContainer) -> Iterator[Corpus]:
         postgres_db=HNSW_DB,
         postgres_user=PG_USER,
         postgres_password=PG_PASSWORD,
+        ai_db_user=PG_USER,
+        ai_db_password=PG_PASSWORD,
         _env_file=None,
     )  # type: ignore[call-arg]
     try:

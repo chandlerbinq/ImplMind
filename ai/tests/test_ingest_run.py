@@ -27,7 +27,8 @@ def worker_env(**overrides: str) -> dict[str, str]:
         "INTERNAL_TOKEN": "t" * 32,
         "EMBEDDING_API_KEY": SECRET_VALUES[0],
         "REDIS_PASSWORD": SECRET_VALUES[1],
-        "POSTGRES_PASSWORD": SECRET_VALUES[2],
+        # Worker 只需要受限角色的口令；属主口令（POSTGRES_PASSWORD）故意不给，证明不需要它
+        "AI_DB_PASSWORD": SECRET_VALUES[2],
         "LOG_LEVEL": "INFO",
         # 彻底隔离：不读开发者仓库根目录里真实的 .env。否则测试会读到真实密钥、连上本机真实的
         # Postgres 和 Redis，结果还会因机器而异（CI 里没有 .env）
@@ -107,10 +108,10 @@ def test_missing_settings_lists_only_names() -> None:
     from app.core.config import Settings
 
     s = Settings(internal_token="a" * 32, _env_file=None)  # type: ignore[call-arg]
-    assert missing_settings(s) == ["POSTGRES_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"]
+    assert missing_settings(s) == ["AI_DB_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"]
     s = Settings(  # type: ignore[call-arg]
         internal_token="a" * 32,
-        postgres_password="x",
+        ai_db_password="x",
         redis_password="y",
         embedding_api_key="z",
         _env_file=None,
@@ -118,7 +119,7 @@ def test_missing_settings_lists_only_names() -> None:
     assert missing_settings(s) == []
 
 
-@pytest.mark.parametrize("absent", ["POSTGRES_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"])
+@pytest.mark.parametrize("absent", ["AI_DB_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"])
 def test_process_refuses_to_start_when_a_required_setting_is_missing(absent: str) -> None:
     env = worker_env()
     del env[absent]
@@ -156,8 +157,8 @@ def infra_env(pg_container, redis_container, pg_conninfo) -> dict[str, str]:
         POSTGRES_HOST=pg_container.get_container_host_ip(),
         POSTGRES_PORT=str(pg_container.get_exposed_port(5432)),
         POSTGRES_DB=PG_DB,
-        POSTGRES_USER=PG_USER,
-        POSTGRES_PASSWORD=PG_PASSWORD,
+        AI_DB_USER=PG_USER,
+        AI_DB_PASSWORD=PG_PASSWORD,
         REDIS_HOST=redis_container.get_container_host_ip(),
         REDIS_PORT=str(redis_container.get_exposed_port(6379)),
         REDIS_PASSWORD=REDIS_TEST_PASSWORD,
@@ -271,13 +272,13 @@ async def start_fake_embedding_server():
 # ===========================================================================
 
 
-@pytest.mark.parametrize("name", ["POSTGRES_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"])
+@pytest.mark.parametrize("name", ["AI_DB_PASSWORD", "REDIS_PASSWORD", "EMBEDDING_API_KEY"])
 def test_empty_string_counts_as_missing(name: str) -> None:
     # REDIS_PASSWORD= 这种写法得到的是空串而不是 None。启动即校验的目的是早失败，空串必须算缺失，
     # 否则 Worker 会拿空密码去连有密码的 Redis，到第一次读取才报认证错误
     from app.core.config import Settings
 
-    values = {"postgres_password": "x", "redis_password": "y", "embedding_api_key": "z"}
+    values = {"ai_db_password": "x", "redis_password": "y", "embedding_api_key": "z"}
     values[name.lower()] = ""
     s = Settings(internal_token="a" * 32, _env_file=None, **values)  # type: ignore[call-arg]
     assert missing_settings(s) == [name]

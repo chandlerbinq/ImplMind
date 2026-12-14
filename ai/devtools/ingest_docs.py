@@ -3,6 +3,7 @@
 做的事和 Java 上传接口一样：把文件放进 UPLOAD_DIR、登记 document 和 ingest_task、
 向 Redis Stream 投递消息；然后在本进程里跑 Worker，直到任务结束。
 写 document、ingest_task 这两张表是 Java 的职责，这里只是开发期的替身，不属于生产代码路径。
+因此它用属主账号（POSTGRES_USER / POSTGRES_PASSWORD）连接，而不是服务进程用的受限角色（ADR 0014）。
 
 用法（在 ai/ 目录下）：
     uv run python -m devtools.ingest_docs --files /path/to/docs --kb my-kb
@@ -76,7 +77,7 @@ async def ensure_database(settings: Settings, name: str) -> bool:
     """库不存在就创建，返回是否新建。库名只允许小写字母、数字、下划线（标识符不能参数化）。"""
     if not DATABASE_NAME.fullmatch(name):
         raise ValueError("数据库名只能包含小写字母、数字和下划线，且以字母开头")
-    conninfo = build_conninfo(settings.model_copy(update={"postgres_db": "postgres"}))
+    conninfo = build_conninfo(settings.model_copy(update={"postgres_db": "postgres"}), owner=True)
     async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
         exists = await (
             await conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,))
@@ -246,9 +247,10 @@ async def ingest_files(
     """登记文件、投递任务、在本进程里跑 Worker 直到全部结束，返回每个文件的结果。"""
     if create_database:
         await ensure_database(settings, settings.postgres_db)
-        apply_migrations(build_conninfo(settings))
+        apply_migrations(build_conninfo(settings, owner=True))
 
-    pool = await create_pool(settings, min_size=1, max_size=4)
+    # 开发工具：要登记用户、知识库和文档，用属主账号（服务进程用受限角色，见 ADR 0014）
+    pool = await create_pool(settings, owner=True, min_size=1, max_size=4)
     redis = build_redis(settings)
     own_embedder = embedder is None
     embedder = embedder or EmbeddingClient.from_settings(settings)

@@ -141,8 +141,12 @@ def pg_settings(pg_container: PostgresContainer, pg_conninfo: str) -> Settings:
         postgres_host=pg_container.get_container_host_ip(),
         postgres_port=int(pg_container.get_exposed_port(5432)),
         postgres_db=PG_DB,
+        # 属主账号（只有开发工具会用）和服务账号都指向测试容器的账号：这些测试关心的是业务逻辑。
+        # 受限角色 implmind_ai 本身的权限，由 test_ai_role.py 专门验证。
         postgres_user=PG_USER,
         postgres_password=PG_PASSWORD,
+        ai_db_user=PG_USER,
+        ai_db_password=PG_PASSWORD,
         _env_file=None,
     )  # type: ignore[call-arg]
 
