@@ -7,24 +7,20 @@ Python 自己的 SQL（入库、重新入库、删除、失败收尾、检索）
 
 from collections.abc import AsyncIterator
 
-import psycopg
 import pytest
 import pytest_asyncio
-from psycopg import sql
 from psycopg.errors import InsufficientPrivilege
 from psycopg_pool import AsyncConnectionPool
-from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.db import create_pool
 from app.ingest.chunker import Chunk
 from app.ingest.repository import ChunkRow, IngestRepository
 from app.retrieval.search import VectorSearch, check_pgvector_version
+from tests.conftest import AI_ROLE
 from tests.db_helpers import fetch_all, fetch_one, insert_task, make_task_stale, seed
 from tests.fakes import mixed_vector
 
-ROLE = "implmind_ai"
-ROLE_PASSWORD = "role-test-only-password-0123456789"
 VEC = mixed_vector({0: 1})
 
 
@@ -39,27 +35,9 @@ def rows(n: int, *, text: str = "内容") -> list[ChunkRow]:
     ]
 
 
-@pytest.fixture(scope="session")
-def role_can_log_in(pg_container) -> None:
-    """Java 启动时会同步口令；测试里由超级用户代做这一步。"""
-    with psycopg.connect(pg_container.conninfo, autocommit=True) as conn:
-        conn.execute(
-            sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
-                sql.Identifier(ROLE), sql.Literal(ROLE_PASSWORD)
-            )
-        )
-
-
-@pytest.fixture
-def role_settings(pg_settings: Settings, role_can_log_in: None) -> Settings:
-    return pg_settings.model_copy(
-        update={"ai_db_user": ROLE, "ai_db_password": SecretStr(ROLE_PASSWORD)}
-    )
-
-
 @pytest_asyncio.fixture
-async def role_pool(role_settings: Settings) -> AsyncIterator[AsyncConnectionPool]:
-    pool = await create_pool(role_settings, min_size=1, max_size=4)
+async def role_pool(restricted_settings: Settings) -> AsyncIterator[AsyncConnectionPool]:
+    pool = await create_pool(restricted_settings, min_size=1, max_size=4)
     try:
         yield pool
     finally:
@@ -82,17 +60,29 @@ async def test_the_service_pool_connects_as_the_restricted_role(
         "SELECT current_user, r.rolsuper, r.rolcreaterole FROM pg_roles r "
         "WHERE r.rolname = current_user",
     )
-    assert (user, is_super, can_create_role) == (ROLE, False, False)
+    assert (user, is_super, can_create_role) == (AI_ROLE, False, False)
 
 
 async def test_the_default_connection_uses_the_service_account_not_the_owner(
-    role_settings: Settings,
+    restricted_settings: Settings,
 ) -> None:
     from psycopg.conninfo import conninfo_to_dict
 
     from app.core.db import build_conninfo
 
-    assert conninfo_to_dict(build_conninfo(role_settings))["user"] == ROLE
+    assert conninfo_to_dict(build_conninfo(restricted_settings))["user"] == AI_ROLE
+
+
+async def test_asking_for_the_owner_connects_as_the_owner(
+    restricted_settings: Settings,
+) -> None:
+    from tests.conftest import PG_USER
+
+    owner_pool = await create_pool(restricted_settings, owner=True, min_size=1, max_size=1)
+    try:
+        assert (await fetch_one(owner_pool, "SELECT current_user"))[0] == PG_USER
+    finally:
+        await owner_pool.close()
 
 
 # ------------------------------------------------------------------ 入库

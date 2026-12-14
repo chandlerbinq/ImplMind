@@ -255,6 +255,37 @@ async def test_timeout_is_reported_when_nothing_consumes_the_task(
         await run(settings, docs_dir, timeout=0.3)
 
 
+# ------------------------------------------------------------------ 账号
+
+
+async def test_the_tool_uses_the_owner_account_even_when_the_service_account_is_restricted(
+    restricted_settings: Settings, pg_container, tmp_path: Path, redis_container, docs_dir: Path
+) -> None:
+    """生产配置的形状：服务账号是受限角色，属主账号另有一份。工具要建库、执行迁移、登记用户、
+    知识库和文档，这些受限角色都做不了——能跑通，就说明三处连接用的都是属主账号。"""
+    import psycopg
+
+    name = "devtools_owner_scratch"
+    admin = psycopg.connect(pg_container.conninfo, autocommit=True)
+    admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    try:
+        target = restricted_settings.model_copy(
+            update={
+                "postgres_db": name,
+                "redis_host": redis_container.get_container_host_ip(),
+                "redis_port": int(redis_container.get_exposed_port(6379)),
+                "redis_password": SecretStr(REDIS_TEST_PASSWORD),
+                "upload_dir": tmp_path / "uploads",
+                "ingest_stream": "implmind:devtools-owner-test",
+            }
+        )
+        results = await run(target, docs_dir, create_database=True)
+        assert [(r.file_name, r.status) for r in results] == [("手册.md", "READY")]
+    finally:
+        admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        admin.close()
+
+
 # ------------------------------------------------------------------ 建库与迁移
 
 
