@@ -7,14 +7,18 @@ import static com.implmind.server.StubAiServer.error;
 import static com.implmind.server.StubAiServer.event;
 import static com.implmind.server.StubAiServer.token;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.implmind.server.ApiTestSupport;
 import com.implmind.server.StubAiServer.Received;
 import com.implmind.server.chat.service.ChatLock;
+import com.implmind.server.chat.service.ChatService;
 import com.implmind.server.chat.service.SseEventReader;
 import com.implmind.server.chat.service.SseEventReader.Event;
+import com.implmind.server.common.exception.BusinessException;
+import com.implmind.server.security.AuthUser;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +38,7 @@ import tools.jackson.databind.JsonNode;
 class ChatIntegrationTest extends ApiTestSupport {
 
   @Autowired ChatLock chatLock;
+  @Autowired ChatService chatService;
 
   private long rootId;
   private long aliceId;
@@ -155,7 +160,8 @@ class ChatIntegrationTest extends ApiTestSupport {
     MvcResult result = chat(alice, conversation, "怎么安装？");
 
     assertThat(result.getResponse().getStatus()).isEqualTo(200);
-    assertThat(result.getResponse().getContentType()).startsWith("text/event-stream");
+    assertThat(result.getResponse().getContentType())
+        .isEqualToIgnoringCase("text/event-stream;charset=UTF-8");
     assertThat(result.getResponse().getHeader("Cache-Control")).isEqualTo("no-cache");
     assertThat(result.getResponse().getHeader("X-Accel-Buffering")).isEqualTo("no");
     assertThat(result.getResponse().getHeader("X-Trace-Id")).isNotBlank();
@@ -342,20 +348,59 @@ class ChatIntegrationTest extends ApiTestSupport {
   @ParameterizedTest
   @ValueSource(strings = {"-5", "\"fast\"", "null", "1.5", "99999999999"})
   void aLatencyPythonSentBadlyIsReplacedByJavasOwnMeasurement(String badLatency) throws Exception {
-    answerWith(
-        token("答"),
-        citations(List.of()),
-        "event: done\ndata: {\"messageId\":null,\"usage\":{\"promptTokens\":1,\"completionTokens\":1},"
-            + "\"latencyMs\":"
-            + badLatency
-            + "}\n\n");
+    AI.handle(call -> {
+      call.startEventStream();
+      call.send(token("答"));
+      Thread.sleep(300); // Java 自己量到的耗时至少是这么多，和 Python 给的坏值（-5、1.5…）能区分开
+      call.sendAll(
+          citations(List.of()),
+          "event: done\ndata: {\"messageId\":null,\"usage\":{\"promptTokens\":1,"
+              + "\"completionTokens\":1},\"latencyMs\":"
+              + badLatency
+              + "}\n\n");
+      call.finish();
+    });
     long conversation = newConversation(alice, kbA);
 
     MvcResult result = chat(alice, conversation, "q");
 
     int latency = data(events(result).get(2)).path("latencyMs").asInt();
-    assertThat(latency).isBetween(0, 10_000);
+    assertThat(latency).isBetween(250, 10_000);
     assertThat(rows(conversation).get(1)).containsEntry("latency_ms", latency);
+  }
+
+  @Test
+  void usageAndLatencyOfZeroAreKeptNotTreatedAsMissing() throws Exception {
+    answerWith(token("答"), citations(List.of()), done(0, 0, 0));
+    long conversation = newConversation(alice, kbA);
+
+    MvcResult result = chat(alice, conversation, "q");
+
+    JsonNode done = data(events(result).get(2));
+    assertThat(done.path("usage").path("promptTokens").asInt(-1)).isZero();
+    assertThat(done.path("latencyMs").asInt(-1)).isZero();
+    assertThat(rows(conversation).get(1))
+        .containsEntry("prompt_tokens", 0)
+        .containsEntry("completion_tokens", 0)
+        .containsEntry("latency_ms", 0);
+  }
+
+  @Test
+  void aUsageNumberTooBigForTheColumnIsTreatedAsMissing() throws Exception {
+    answerWith(
+        token("答"),
+        citations(List.of()),
+        "event: done\ndata: {\"messageId\":null,\"usage\":{\"promptTokens\":99999999999,"
+            + "\"completionTokens\":2.5},\"latencyMs\":7}\n\n");
+    long conversation = newConversation(alice, kbA);
+
+    MvcResult result = chat(alice, conversation, "q");
+
+    JsonNode done = data(events(result).get(2));
+    assertThat(done.path("usage").path("promptTokens").isNull()).isTrue();
+    assertThat(done.path("usage").path("completionTokens").isNull()).isTrue();
+    assertThat(rows(conversation).get(1).get("prompt_tokens")).isNull();
+    assertThat(rows(conversation).get(1).get("completion_tokens")).isNull();
   }
 
   @Test
@@ -557,6 +602,24 @@ class ChatIntegrationTest extends ApiTestSupport {
     assertThat(names(chat(alice, conversation, "好 😀"))).endsWith("done");
   }
 
+  @Test
+  void theServiceChecksTheQuestionItselfAndNotOnlyTheControllerDto() throws Exception {
+    long conversation = newConversation(alice, kbA);
+    AuthUser user = new AuthUser(aliceId, "alice", "ALICE", null, "MEMBER");
+
+    for (String bad :
+        new String[] {null, "", "   ", "\n\t", "字".repeat(2001), "a" + (char) 0, "a\ud800"}) {
+      assertThatThrownBy(() -> chatService.prepare(user, conversation, bad))
+          .isInstanceOfSatisfying(
+              BusinessException.class, e -> assertThat(e.errorCode().code()).isEqualTo(40001));
+    }
+    assertNothingHappened(conversation);
+    // 首尾空白被去掉，保存和发给 Python 的都是去掉之后的
+    try (var session = chatService.prepare(user, conversation, "  好  ")) {
+      assertThat(rows(conversation).get(0)).containsEntry("content", "好");
+    }
+  }
+
   private void assertNothingHappened(long conversation) {
     assertThat(AI.requests()).isEmpty();
     assertThat(rows(conversation)).isEmpty();
@@ -707,6 +770,15 @@ class ChatIntegrationTest extends ApiTestSupport {
 
     assertThat(names(result)).containsExactly("token", "error");
     assertFailed(result, conversation, 50002, "模型调用失败", "先");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {50000, 50001, 50002, 50099})
+  void anErrorCodeInTheFiftyThousandRangeIsForwarded(int code) throws Exception {
+    answerWith(error(code, "上游的说明"));
+    long conversation = newConversation(alice, kbA);
+
+    assertFailed(chat(alice, conversation, "q"), conversation, code, "上游的说明", "");
   }
 
   @ParameterizedTest
