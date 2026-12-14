@@ -1,8 +1,10 @@
 package com.implmind.server.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.implmind.server.TestcontainersConfiguration;
@@ -436,6 +438,22 @@ class AuthIntegrationTest {
         .isEqualTo(401);
   }
 
+  @Test
+  void onlyPostIsPublicOnLoginAndRefresh() throws Exception {
+    // 其它方法落到"其余全部要登录"：401，而不是穿过安全层后得到 405
+    for (String path : List.of("/api/v1/auth/login", "/api/v1/auth/refresh")) {
+      assertError(mvc.perform(get(path)).andReturn(), 401, 40101);
+      assertError(mvc.perform(put(path)).andReturn(), 401, 40101);
+      assertError(mvc.perform(delete(path)).andReturn(), 401, 40101);
+    }
+  }
+
+  @Test
+  void healthSubPathsArePublicToo() throws Exception {
+    assertThat(mvc.perform(get("/actuator/health/db")).andReturn().getResponse().getStatus())
+        .isNotEqualTo(401);
+  }
+
   private MvcResult adminOnly(String bearer) throws Exception {
     return mvc.perform(get("/api/v1/_test/admin-only").header("Authorization", "Bearer " + bearer))
         .andReturn();
@@ -497,13 +515,14 @@ class AuthIntegrationTest {
     long id = createUser("alice", "correct-horse", "MEMBER", true);
     String first = read(login("alice", "correct-horse"), "$.data.refreshToken");
     String second = read(login("alice", "correct-horse"), "$.data.refreshToken");
-
     jdbc.update("UPDATE sys_user SET enabled = false WHERE id = ?", id);
 
     assertError(refresh(first), 401, 40101);
-    assertError(refresh(second), 401, 40101);
+
+    // 第一次尝试就把这个用户的全部 refresh token 作废了，第二个还没用过也一样
     assertThat(redis.keys("refresh:*")).isEmpty();
     assertThat(redis.hasKey("user-refresh:" + id)).isFalse();
+    assertError(refresh(second), 401, 40101);
   }
 
   @Test
@@ -518,6 +537,40 @@ class AuthIntegrationTest {
         assertThat(redis.opsForValue().get(key)).isNotEqualTo(token);
       }
     }
+  }
+
+  @Test
+  void aRefreshTokenIsTheBase64UrlOf32RandomBytes() throws Exception {
+    createUser("alice", "correct-horse", "MEMBER", true);
+    String a = read(login("alice", "correct-horse"), "$.data.refreshToken");
+    String b = read(login("alice", "correct-horse"), "$.data.refreshToken");
+    assertThat(a).hasSize(43).matches("[A-Za-z0-9_-]+");
+    assertThat(b).hasSize(43).isNotEqualTo(a);
+  }
+
+  @Test
+  void theUsersTokenSetExpiresWithTheTokens() throws Exception {
+    long id = createUser("alice", "correct-horse", "MEMBER", true);
+    login("alice", "correct-horse");
+    assertThat(redis.getExpire("user-refresh:" + id, TimeUnit.DAYS)).isBetween(6L, 7L);
+  }
+
+  @Test
+  void failuresAreCountedWithinAWindowThatExpires() throws Exception {
+    createUser("alice", "correct-horse", "MEMBER", true);
+    login("alice", "wrong");
+    String key = redis.keys("login:fail:*").iterator().next();
+    assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(14L * 60, 15L * 60);
+  }
+
+  @Test
+  void lockingClearsTheFailureCounter() throws Exception {
+    createUser("alice", "correct-horse", "MEMBER", true);
+    for (int i = 0; i < 5; i++) {
+      login("alice", "wrong-" + i);
+    }
+    assertThat(redis.keys("login:fail:*")).isEmpty();
+    assertThat(redis.keys("login:lock:*")).hasSize(1);
   }
 
   @Test
