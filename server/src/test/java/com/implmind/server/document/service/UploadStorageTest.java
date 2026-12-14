@@ -250,6 +250,13 @@ class UploadStorageTest {
   }
 
   @Test
+  void theNameLimitCountsCodePointsSoEmojiAreNotDoubleCounted() {
+    // 一个表情是两个 Java char（代理对），但只是一个字符：255 个字符的名字不能被误判为过长
+    String name = "😀".repeat(252) + ".md";
+    assertThat(UploadStorage.sanitizeName(name)).isEqualTo(name);
+  }
+
+  @Test
   void anEmptyOrOnlyInvisibleNameIsRejected() {
     for (String name : new String[] {null, "", "   ", "dir/", "\u0000\u0001", "\u202E"}) {
       assertThatThrownBy(() -> UploadStorage.sanitizeName(name))

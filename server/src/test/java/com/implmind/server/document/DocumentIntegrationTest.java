@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.mock.web.MockMultipartFile;
@@ -806,12 +807,49 @@ class DocumentIntegrationTest extends ApiTestSupport {
     // 抛出去会让整个定时调度停下来
     IngestTaskMapper broken = mock(IngestTaskMapper.class);
     when(broken.findUnpublished(anyDouble(), anyInt()))
-        .thenThrow(new IllegalStateException("db down"));
+        .thenThrow(new DataAccessResourceFailureException("db down"));
     IngestCompensator compensator = new IngestCompensator(broken, publisher, ingest);
 
     compensator.run();
 
-    assertThatThrownBy(compensator::republishPending).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(compensator::republishPending)
+        .isInstanceOf(DataAccessResourceFailureException.class);
+  }
+
+  @Test
+  void compensationPublishesAtMostTheConfiguredBatchPerRun() throws Exception {
+    long doc = uploadedDoc("a.pdf", "batchsize");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    for (int i = 0; i < 3; i++) {
+      insertTask("reindex", doc, "PENDING", "5 minutes", false);
+    }
+    IngestProperties small =
+        new IngestProperties(
+            ingest.stream(), 100, ingest.compensationInterval(), ingest.compensationMinAge(), 2);
+    IngestCompensator limited = new IngestCompensator(tasks, publisher, small);
+
+    assertThat(limited.republishPending()).isEqualTo(2);
+    assertThat(stream()).hasSize(2);
+    assertThat(limited.republishPending()).isEqualTo(1); // 剩下的下一轮再投
+    assertThat(limited.republishPending()).isZero();
+  }
+
+  @Test
+  void markingATaskPublishedNeverRewritesTheFirstPublishTime() throws Exception {
+    long doc = uploadedDoc("a.pdf", "firsttime");
+    long id = jdbc.queryForObject("SELECT id FROM ingest_task", Long.class);
+    jdbc.update("UPDATE ingest_task SET published_at = '2020-01-01T00:00:00Z' WHERE id = ?", id);
+
+    assertThat(tasks.markPublished(id)).isZero();
+
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT extract(year FROM published_at)::int FROM ingest_task WHERE id = ?",
+                Integer.class,
+                id))
+        .isEqualTo(2020);
+    assertThat(doc).isPositive();
   }
 
   @Test
