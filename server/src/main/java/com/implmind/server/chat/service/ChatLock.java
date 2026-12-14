@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,12 +56,11 @@ public class ChatLock {
     return Boolean.TRUE.equals(acquired) ? Optional.of(new Lease(key, token)) : Optional.empty();
   }
 
-  /** 持有的锁。关闭即释放，重复关闭无害。 */
+  /** 持有的锁。关闭即释放。释放时比较令牌，所以重复关闭、锁过期后迟到的关闭都不会删掉别人的锁。 */
   public final class Lease implements AutoCloseable {
 
     private final String key;
     private final String token;
-    private final AtomicBoolean released = new AtomicBoolean();
 
     private Lease(String key, String token) {
       this.key = key;
@@ -71,9 +69,6 @@ public class ChatLock {
 
     @Override
     public void close() {
-      if (!released.compareAndSet(false, true)) {
-        return;
-      }
       try {
         redis.execute(RELEASE, List.of(key), token);
       } catch (RuntimeException e) {
