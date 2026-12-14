@@ -258,7 +258,7 @@ data: {"code": 50002, "message": "模型调用失败"}
 - `messageId` 由 Java 在转发 `done` 时填入（Python 发送时为 `null`）。模型接口没有返回用量时，`usage` 的两个字段为 `null`。
 - 发送 `error` 之后不再发送 `citations` 和 `done`。
 - Java 在收到 `done` 或 `error` 后落库消息；`citations` 事件里的 `items` 数组原样存入 `message.citations`（jsonb 数组），前端点击引用时直接展示，不再额外请求。消息列表接口返回的 `citations` 是同一个数组。
-- Java 先保存助手消息再发 `done`，所以 `messageId` 一定是已经存在的消息。失败、超时或前端中途断开时，保存 `status = ERROR` 的助手消息，内容是已收到的部分文本。
+- Java 先保存助手消息再发 `done`，所以 `messageId` 一定是已经存在的消息。失败、超时或前端中途断开时，保存 `status = ERROR` 的助手消息，内容是已送达前端的部分文本。
 - Java 自己产生的 `error`（`token` 之前就失败也一样，开始转发后 HTTP 状态码始终是 200）：`50001` "AI 服务不可用"（连不上、上游返回非 200、流在 `done` 之前结束、事件格式不对）、`50002` "模型响应超时"（首 token 超过 15 秒、整个回答超过 60 秒）、`50000` "服务内部错误"（保存失败等）。Python 自己发来的 `error` 原样转发。
 
 ### 5.6 入库任务消息（Redis Stream）
