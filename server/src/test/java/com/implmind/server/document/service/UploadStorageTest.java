@@ -123,6 +123,17 @@ class UploadStorageTest {
   }
 
   @Test
+  void aZipWithJunkInFrontIsNotADocxEvenThoughZipReadersAcceptIt() throws Exception {
+    // ZIP 的目录在文件末尾，前面加任意内容仍然能被 ZIP 读取器打开；真正的 .docx 总是以 PK 开头
+    byte[] junk = "junk".getBytes(StandardCharsets.US_ASCII);
+    byte[] real = TestFiles.docx();
+    byte[] prefixed = new byte[junk.length + real.length];
+    System.arraycopy(junk, 0, prefixed, 0, junk.length);
+    System.arraycopy(real, 0, prefixed, junk.length, real.length);
+    assertRejected("a.docx", prefixed, ErrorCode.UNSUPPORTED_FILE_TYPE);
+  }
+
+  @Test
   void aDocxWithTooManyEntriesIsRefusedWithoutBeingExtracted() throws Exception {
     String[] names = new String[10_001];
     names[0] = "[Content_Types].xml";

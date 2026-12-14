@@ -1,13 +1,20 @@
 package com.implmind.server.document;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.implmind.server.ApiTestSupport;
 import com.implmind.server.TestFiles;
+import com.implmind.server.document.mapper.IngestTaskMapper;
 import com.implmind.server.document.service.IngestCompensator;
+import com.implmind.server.document.service.IngestPublisher;
 import com.jayway.jsonpath.JsonPath;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +46,8 @@ class DocumentIntegrationTest extends ApiTestSupport {
   @Autowired UploadProperties upload;
   @Autowired IngestProperties ingest;
   @Autowired IngestCompensator compensator;
+  @Autowired IngestPublisher publisher;
+  @Autowired IngestTaskMapper tasks;
 
   private long rootId;
   private long mgrId;
@@ -777,6 +786,32 @@ class DocumentIntegrationTest extends ApiTestSupport {
     assertThat(alreadyPublished).isPositive();
     assertThat(compensator.republishPending()).isZero(); // 第二次什么都不用做
     assertThat(stream()).hasSize(3);
+  }
+
+  @Test
+  void unpublishedTasksAreFoundOldestFirstUpToTheBatchSize() throws Exception {
+    long doc = uploadedDoc("a.pdf", "batch");
+    jdbc.update("DELETE FROM ingest_task");
+    long a = insertTask("reindex", doc, "PENDING", "5 minutes", false);
+    long b = insertTask("reindex", doc, "PENDING", "9 minutes", false);
+    long c = insertTask("reindex", doc, "PENDING", "7 minutes", false);
+
+    assertThat(tasks.findUnpublished(60, 2)).extracting(t -> t.getId()).containsExactly(a, b);
+    assertThat(tasks.findUnpublished(60, 10)).extracting(t -> t.getId()).containsExactly(a, b, c);
+    assertThat(tasks.findUnpublished(480, 10)).extracting(t -> t.getId()).containsExactly(b);
+  }
+
+  @Test
+  void theScheduledEntryPointNeverLetsAnExceptionEscape() throws Exception {
+    // 抛出去会让整个定时调度停下来
+    IngestTaskMapper broken = mock(IngestTaskMapper.class);
+    when(broken.findUnpublished(anyDouble(), anyInt()))
+        .thenThrow(new IllegalStateException("db down"));
+    IngestCompensator compensator = new IngestCompensator(broken, publisher, ingest);
+
+    compensator.run();
+
+    assertThatThrownBy(compensator::republishPending).isInstanceOf(IllegalStateException.class);
   }
 
   @Test
