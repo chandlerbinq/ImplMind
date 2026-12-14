@@ -138,7 +138,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 40400–40499 | 资源不存在 | 40400 接口路径不存在，40401 文档不存在 |
 | 40500 | 请求方法不支持 | |
 | 40600 | 不支持请求的响应类型 | |
-| 40900–40999 | 冲突 | 40901 文件已存在（哈希重复），40902 文档正在处理中，不能重新入库或删除 |
+| 40900–40999 | 冲突 | 40901 文件已存在（哈希重复），40902 文档正在处理中，不能重新入库或删除，40903 用户名已存在，40904 不能让系统没有可用的管理员 |
 | 41300 | 文件过大 | |
 | 41500 | 文件类型不支持 | 业务校验：上传文件的类型不在支持范围内 |
 | 41501 | 请求内容类型不支持 | 框架层：请求的 Content-Type 与接口要求不符 |
@@ -160,13 +160,15 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 | POST | `/auth/logout` | `{refreshToken}`，作废它；已签发的 access token 到期前仍有效（最长 30 分钟）。重复登出、无效的 token 也返回成功 |
 | GET | `/auth/me` | 当前用户信息与角色：`{id, username, displayName, email, systemRole}` |
 
-**用户（ADMIN）**
+**用户（ADMIN）**，约定见 `docs/adr/0010-user-management.md`
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/users` | 分页列表 |
-| POST | `/users` | 创建用户 |
-| PUT | `/users/{id}` | 修改信息、角色、启用状态 |
-| POST | `/users/{id}/reset-password` | 重置密码 |
+| GET | `/users` | 分页列表（`size` 1–100，按 id 升序），不含密码哈希 |
+| POST | `/users` | `{username, password, displayName, email?, systemRole}` → 用户。用户名 1–64 个字符，只允许字母、数字和 `_ . @ -`，区分大小写，创建后不能改；重名 40903 |
+| PUT | `/users/{id}` | `{displayName?, email?, systemRole?, enabled?}` 部分更新，没传的不变，`email` 传空串表示清除。禁用时作废该用户的全部 refresh token；会让系统没有已启用的 ADMIN 时返回 40904 |
+| POST | `/users/{id}/reset-password` | `{newPassword}`。作废该用户的全部 refresh token，并清除登录锁定。管理员也用它改自己的密码 |
+
+不提供删除用户：用户被知识库、文档、会话引用，禁用即可。
 
 **知识库**
 | 方法 | 路径 | 权限 | 说明 |
@@ -623,9 +625,10 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`）
+### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`、`0010-user-management.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
 - Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
+- 用户管理：新增错误码 40903、40904；"至少保留一个可用的管理员"；禁用和重置密码的连带效果（5.2、5.3，`docs/adr/0010-user-management.md`）。
 
 ### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`、`0008-eval-method.md`）
 - 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
