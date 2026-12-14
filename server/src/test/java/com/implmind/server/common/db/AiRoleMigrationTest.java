@@ -1,0 +1,154 @@
+package com.implmind.server.common.db;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * V2 在一个全新的、空的 PostgreSQL 上执行（不经过 Spring，也没有口令同步）：角色创建时是 NOLOGIN 且没有口令；
+ * 同一个集群里的第二个库再执行也成功（角色已存在，只重新授权）。
+ */
+class AiRoleMigrationTest {
+
+  private static PostgreSQLContainer postgres;
+
+  @BeforeAll
+  static void start() throws Exception {
+    postgres =
+        new PostgreSQLContainer(
+            DockerImageName.parse("pgvector/pgvector:0.8.7-pg18")
+                .asCompatibleSubstituteFor("postgres"));
+    postgres.start();
+    migrate(postgres.getDatabaseName());
+  }
+
+  @AfterAll
+  static void stop() {
+    postgres.stop();
+  }
+
+  private static String url(String database) {
+    return "jdbc:postgresql://"
+        + postgres.getHost()
+        + ":"
+        + postgres.getMappedPort(5432)
+        + "/"
+        + database;
+  }
+
+  private static Connection owner(String database) throws SQLException {
+    return DriverManager.getConnection(
+        url(database), postgres.getUsername(), postgres.getPassword());
+  }
+
+  private static void migrate(String database) {
+    Flyway.configure()
+        .dataSource(url(database), postgres.getUsername(), postgres.getPassword())
+        .locations("classpath:db/migration")
+        .load()
+        .migrate();
+  }
+
+  private static boolean has(String database, String sql) throws SQLException {
+    try (Connection conn = owner(database);
+        ResultSet rs = conn.createStatement().executeQuery(sql)) {
+      rs.next();
+      return rs.getBoolean(1);
+    }
+  }
+
+  @Test
+  void theRoleIsCreatedWithoutLoginAndWithoutAPassword() throws Exception {
+    try (Connection conn = owner(postgres.getDatabaseName());
+        ResultSet rs =
+            conn.createStatement()
+                .executeQuery(
+                    "SELECT r.rolcanlogin, a.rolpassword FROM pg_roles r "
+                        + "JOIN pg_authid a ON a.oid = r.oid WHERE r.rolname = 'implmind_ai'")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getBoolean("rolcanlogin")).isFalse();
+      assertThat(rs.getString("rolpassword")).isNull();
+    }
+  }
+
+  @Test
+  void nobodyCanLogInAsTheRoleBeforeAPasswordIsSynced() {
+    for (String attempt : new String[] {"", "guess", "implmind_ai", "test"}) {
+      assertThatThrownBy(() ->
+              DriverManager.getConnection(url(postgres.getDatabaseName()), "implmind_ai", attempt)
+                  .close())
+          .isInstanceOf(SQLException.class);
+    }
+  }
+
+  @Test
+  void theSecondDatabaseInTheSameClusterGetsTheSameGrantsEvenThoughTheRoleAlreadyExists()
+      throws Exception {
+    try (Connection conn = owner(postgres.getDatabaseName());
+        Statement statement = conn.createStatement()) {
+      statement.execute("CREATE DATABASE second");
+    }
+
+    migrate("second");
+
+    for (String database : new String[] {postgres.getDatabaseName(), "second"}) {
+      assertThat(has(database, "SELECT has_table_privilege('implmind_ai', 'chunk', 'INSERT')"))
+          .as(database + ": chunk INSERT")
+          .isTrue();
+      assertThat(has(database, "SELECT has_table_privilege('implmind_ai', 'chunk', 'UPDATE')"))
+          .as(database + ": chunk UPDATE")
+          .isFalse();
+      assertThat(
+              has(
+                  database,
+                  "SELECT has_column_privilege('implmind_ai', 'document', 'status', 'UPDATE')"))
+          .isTrue();
+      assertThat(
+              has(
+                  database,
+                  "SELECT has_column_privilege('implmind_ai', 'document', 'file_hash', 'UPDATE')"))
+          .isFalse();
+      assertThat(
+              has(
+                  database,
+                  "SELECT has_column_privilege('implmind_ai', 'ingest_task', 'published_at', 'UPDATE')"))
+          .isFalse();
+      assertThat(has(database, "SELECT has_table_privilege('implmind_ai', 'sys_user', 'SELECT')"))
+          .as(database + ": sys_user SELECT")
+          .isFalse();
+    }
+  }
+
+  @Test
+  void theScriptCanBeRunAgainOnTheSameDatabaseWithoutError() throws Exception {
+    // Python 的测试夹具和开发工具都是把迁移脚本原样执行，不经过 Flyway 的版本表
+    String v2 =
+        Files.readString(
+            Path.of("src/main/resources/db/migration/V2__ai_role.sql"), StandardCharsets.UTF_8);
+
+    try (Connection conn = owner(postgres.getDatabaseName())) {
+      conn.createStatement().execute(v2);
+      conn.createStatement().execute(v2);
+    }
+
+    assertThat(
+            has(
+                postgres.getDatabaseName(),
+                "SELECT has_table_privilege('implmind_ai', 'chunk', 'DELETE')"))
+        .isTrue();
+  }
+}
