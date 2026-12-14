@@ -125,6 +125,8 @@ class UserManagementIntegrationTest extends ApiTestSupport {
     assertThat(read(page1, "$.data.items[1].username")).isEqualTo("user01");
 
     MvcResult page3 = list("?page=3&size=10");
+    assertThat(read(page3, "$.data.page")).isEqualTo("3");
+    assertThat(read(page3, "$.data.size")).isEqualTo("10"); // 最后一页不满，size 仍是请求的 10
     assertThat(JsonPath.<List<?>>read(body(page3), "$.data.items")).hasSize(6);
     assertThat(read(page3, "$.data.items[5].username")).isEqualTo("user25");
 
@@ -162,6 +164,15 @@ class UserManagementIntegrationTest extends ApiTestSupport {
     assertThat(item.get("id")).isInstanceOf(String.class).isEqualTo(Long.toString(rootId));
     assertThat(item.get("enabled")).isEqualTo(true);
     assertThat(body(result)).doesNotContain("password").doesNotContain("$2");
+  }
+
+  @Test
+  void listShowsWhetherEachUserIsEnabled() throws Exception {
+    createUser("off", PASSWORD, "MEMBER", false);
+    MvcResult result = list("");
+    assertThat(read(result, "$.data.items[0].enabled")).isEqualTo("true");
+    assertThat(read(result, "$.data.items[1].username")).isEqualTo("off");
+    assertThat(read(result, "$.data.items[1].enabled")).isEqualTo("false");
   }
 
   @Test
@@ -235,6 +246,10 @@ class UserManagementIntegrationTest extends ApiTestSupport {
             jdbc.queryForObject(
                 "SELECT email FROM sys_user WHERE username = 'alice'", String.class))
         .isNull();
+
+    Map<String, Object> padded = newUser("carol");
+    padded.put("email", " carol@example.com ");
+    assertError400(create(padded), "email");
 
     Map<String, Object> blank = newUser("bob");
     blank.put("email", "   ");
@@ -540,6 +555,14 @@ class UserManagementIntegrationTest extends ApiTestSupport {
     long id = createUser("alice", PASSWORD, "MEMBER", true);
     assertThat(update(id, Map.of("enabled", false)).getResponse().getStatus()).isEqualTo(200);
     assertThat(update(id, Map.of("systemRole", "MEMBER")).getResponse().getStatus()).isEqualTo(200);
+  }
+
+  @Test
+  void demotingADisabledAdminIsAlwaysAllowedBecauseItWasNeverAvailable() throws Exception {
+    long dormant = createUser("dormant", PASSWORD, "ADMIN", false);
+    // root 是唯一启用的管理员，但被降级的是一个本来就不可用的管理员
+    assertThat(update(dormant, Map.of("systemRole", "MEMBER")).getResponse().getStatus())
+        .isEqualTo(200);
   }
 
   @Test

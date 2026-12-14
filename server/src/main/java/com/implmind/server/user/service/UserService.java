@@ -143,7 +143,8 @@ public class UserService {
   }
 
   private static String normalizeEmail(String email) {
-    return email == null || email.isBlank() ? null : email.strip();
+    // 只有空串会走到这里变成 null：只含空白的邮箱过不了 @Email 校验
+    return email == null || email.isEmpty() ? null : email;
   }
 
   private static BusinessException notFound() {
