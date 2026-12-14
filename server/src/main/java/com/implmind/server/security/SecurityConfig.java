@@ -46,6 +46,10 @@ public class SecurityConfig {
                 // /** 也匹配 /api/v1/users 本身
                 .requestMatchers("/api/v1/users/**")
                 .hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/kbs")
+                .hasRole("ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/kbs/*")
+                .hasRole("ADMIN")
                 // 其余全部要登录，包括不存在的路径：未登录得到 401，不泄露路径是否存在
                 .anyRequest()
                 .authenticated())

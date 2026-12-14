@@ -20,6 +20,8 @@ public enum ErrorCode {
 
   NOT_FOUND(40400, "资源不存在"),
   DOCUMENT_NOT_FOUND(40401, "文档不存在"),
+  /** 只有 ADMIN 会得到它；MEMBER 访问不存在的知识库得到 40301，不暴露哪些 id 存在。 */
+  KB_NOT_FOUND(40402, "知识库不存在"),
   METHOD_NOT_ALLOWED(40500, "请求方法不支持"),
   NOT_ACCEPTABLE(40600, "不支持请求的响应类型"),
 
