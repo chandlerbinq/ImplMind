@@ -181,15 +181,17 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 | POST | `/kbs/{id}/members` | KB MANAGER | `{userId, role}`；已是成员则更新角色；用户不存在 40400 |
 | DELETE | `/kbs/{id}/members/{userId}` | KB MANAGER | 移除成员；不是成员 40400 |
 
-**文档**
+**文档**，约定见 `docs/adr/0012-documents-and-ingest-dispatch.md`
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| POST | `/kbs/{kbId}/documents` | KB MANAGER | multipart 上传，返回文档及任务 |
-| GET | `/kbs/{kbId}/documents` | KB 成员 | 分页，含状态 |
-| GET | `/documents/{id}` | KB 成员 | 详情 |
-| GET | `/documents/{id}/chunks` | KB MANAGER | 查看切片（调试用） |
-| POST | `/documents/{id}/reindex` | KB MANAGER | 重新入库 |
-| DELETE | `/documents/{id}` | KB MANAGER | 删除文档及切片 |
+| POST | `/kbs/{kbId}/documents` | KB MANAGER | multipart（字段名 `file`）上传，返回 `{document, task}`。校验见 7.1；类型不对 41500，太大 41300，同库重复 40901 |
+| GET | `/kbs/{kbId}/documents` | KB 成员 | 分页（id 倒序），含 `status`、`chunkCount`、`errorMsg` |
+| GET | `/documents/{id}` | KB 成员 | 详情。MEMBER 访问不存在的文档得 40301，ADMIN 得 40401 |
+| GET | `/documents/{id}/chunks` | KB MANAGER | 分页查看切片（按 `chunk_index`，不含向量），调试用 |
+| POST | `/documents/{id}/reindex` | KB MANAGER | 仅 `READY`、`FAILED`，否则 40902 |
+| DELETE | `/documents/{id}` | KB MANAGER | 仅 `READY`、`FAILED`，否则 40902；软删除，异步删 chunk，并删除磁盘上的文件 |
+
+文档视图不含存储路径和哈希：`id, kbId, fileName, fileType, fileSize, status, chunkCount, errorMsg, uploadedBy, createdAt, updatedAt`。
 
 **问答**
 | 方法 | 路径 | 说明 |
@@ -259,7 +261,7 @@ data: {"code": 50002, "message": "模型调用失败"}
 
 ### 5.6 入库任务消息（Redis Stream）
 - Stream：`implmind:ingest`，消费组：`ai-workers`
-- 字段：`{taskId, action, docId, kbId, filePath, fileHash}`
+- 字段：`{taskId, action, docId, kbId, filePath, fileHash}`；`delete_doc` 只带 `taskId, action, docId, kbId`，`delete_kb` 只带 `taskId, action, kbId`。Stream 用 `MAXLEN ~ 10000` 近似裁剪。
 
 | action | 发起时机 | Worker 处理 |
 |---|---|---|
@@ -273,7 +275,7 @@ data: {"code": 50002, "message": "模型调用失败"}
 - **崩溃恢复**：Worker 启动时及每分钟用 `XAUTOCLAIM` 回收超过 10 分钟未确认的消息。
 - **防重复消费**：Worker 先执行条件更新 `UPDATE ingest_task SET status='PROCESSING', attempts=attempts+1 WHERE id=:taskId AND status IN ('PENDING','PROCESSING') AND attempts < :max`，影响行数为 0 则直接 `XACK` 跳过。
 - **次数耗尽后的收尾**：条件更新影响行数为 0 时，如果任务仍是 `PROCESSING`、`attempts >= :max`，并且超过 10 分钟（与 `XAUTOCLAIM` 的空闲时间相同）没有被更新，说明上一次处理中途崩溃，或写 `FAILED` 状态时数据库不可用。此时 Worker 把任务置 `FAILED`（`error_msg` 写"处理多次中断，已放弃"），`index`/`reindex` 的文档若仍是 `PROCESSING` 也置 `FAILED`，再 `XACK`；否则文档永远停在 `PROCESSING`，重新入库和删除都返回 40902（5.7）。10 分钟内有更新的任务不动，它可能仍在处理（例如补偿投递产生的重复消息）。收尾时数据库出错则不 `XACK`，等待下一次回收。
-- **补偿投递**：Java 在事务提交后才 `XADD`，成功后写 `ingest_task.published_at`。定时任务每 5 分钟扫描 `published_at IS NULL` 且创建超过 1 分钟的任务重新投递（简化版 Outbox）。
+- **补偿投递**：Java 在事务提交后才 `XADD`，成功后写 `ingest_task.published_at`。定时任务每 5 分钟扫描 `status = PENDING AND published_at IS NULL` 且创建超过 1 分钟的任务重新投递（简化版 Outbox，每次最多 100 条）。重复投递无害（见上"防重复消费"）；补偿任务没有分布式锁，只部署一个 Java 实例。
 
 ### 5.7 文档状态机
 ```
@@ -350,9 +352,9 @@ LIMIT :top_k;
 ## 7. 核心流程
 
 ### 7.1 文档入库
-1. 前端上传 → Java 校验：大小 ≤ 50MB；扩展名与文件头（magic bytes）均属于 pdf/docx/md；计算 SHA-256，同库重复则返回 40901。
-2. 文件以 `{kbId}/{uuid}.{ext}` 存入共享卷 `UPLOAD_DIR`，原文件名只存数据库。
-3. 同一事务内写 `document(PENDING)` 和 `ingest_task`。事务失败则删除刚写入的文件并返回错误。
+1. 前端上传 → Java 校验：大小 1 字节到 50MB；扩展名与文件头均属于 pdf/docx/md（pdf 看 `%PDF-`，docx 看 ZIP 目录里有 `[Content_Types].xml` 和 `word/document.xml`，md 要求合法的 UTF-8 且没有 NUL 字节）；计算 SHA-256，同库重复则返回 40901。边写临时文件边算哈希、数字节。
+2. 校验通过后，文件以 `{kbId}/{uuid}.{ext}` 存入共享卷 `UPLOAD_DIR`，原文件名只存数据库。
+3. 同一事务内写 `document(PENDING)` 和 `ingest_task`。事务失败（包括并发上传同一文件触发唯一索引）则删除刚写入的文件并返回错误。
 4. 事务提交后 `XADD` 到 Stream 并写 `published_at`；`XADD` 失败不影响接口返回，由补偿任务重新投递（见 5.6）。
 5. Worker：状态置 `PROCESSING` → 解析为带标题层级的文本块 → 切分 → 批量调用 Embedding（每批 32 条）→ 事务内删旧 chunk 并写新 chunk → 状态 `READY`。
 6. 前端轮询文档列表（每 3 秒，直到无 PENDING/PROCESSING）。
@@ -631,6 +633,7 @@ LIMIT :top_k;
 ### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`、`0010-user-management.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
 - Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
+- 文档：上传校验（docx、md 的文件头规则）、落盘顺序、投递与补偿细节、文档操作规则（5.3、5.6、7.1，`docs/adr/0012-documents-and-ingest-dispatch.md`）。
 - 知识库与成员：新增错误码 40402；MEMBER 访问不存在的知识库也得 40301；权限缓存的版本号方案；删除知识库同事务写 `delete_kb` 任务（5.2、5.3、7.4，`docs/adr/0011-knowledge-base-permissions.md`）。
 - 用户管理：新增错误码 40903、40904；"至少保留一个可用的管理员"；禁用和重置密码的连带效果（5.2、5.3，`docs/adr/0010-user-management.md`）。
 
