@@ -17,6 +17,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
@@ -34,6 +36,20 @@ public abstract class ApiTestSupport {
 
   protected static final String PASSWORD = "correct-horse";
 
+  /**
+   * 充当 Python AI 服务的桩，所有测试类共用一个，随应用上下文一起复用。每个测试开始前重置。
+   *
+   * <p>首 token 和总超时在测试里缩短（正式默认 15 秒和 60 秒），超时测试才不用等那么久；正常的回答是毫秒级的。
+   */
+  protected static final StubAiServer AI = StubAiServer.start();
+
+  @DynamicPropertySource
+  static void aiProperties(DynamicPropertyRegistry registry) {
+    registry.add("implmind.ai.base-url", AI::url);
+    registry.add("implmind.chat.first-token-timeout", () -> "2s");
+    registry.add("implmind.chat.total-timeout", () -> "4s");
+  }
+
   @Autowired protected MockMvc mvc;
   @Autowired protected JdbcTemplate jdbc;
   @Autowired protected StringRedisTemplate redis;
@@ -42,6 +58,7 @@ public abstract class ApiTestSupport {
 
   @BeforeEach
   void cleanState() {
+    AI.reset();
     jdbc.execute("TRUNCATE sys_user CASCADE");
     redis.execute(
         (RedisCallback<Object>)
