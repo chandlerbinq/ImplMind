@@ -147,6 +147,15 @@ class ChatHistoryTest {
   }
 
   @Test
+  void aVeryLongQuestionIsCutToo() {
+    List<HistoryItem> history =
+        ChatHistory.select(List.of(user("问".repeat(25_000)), answer("短回答")));
+
+    assertThat(history.get(0).content()).isEqualTo("问".repeat(20_000));
+    assertThat(history.get(1).content()).isEqualTo("短回答");
+  }
+
+  @Test
   void contentJustUnderTheLimitIsUntouched() {
     String text = "x".repeat(ChatHistory.MAX_CHARS - 1);
 
