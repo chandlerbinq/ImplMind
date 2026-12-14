@@ -138,12 +138,12 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 40400–40499 | 资源不存在 | 40400 接口路径不存在（也用于用户等通用的"资源不存在"），40401 文档不存在，40402 知识库不存在（只对 ADMIN；MEMBER 访问不存在的知识库得到 40301，不暴露哪些 id 存在） |
 | 40500 | 请求方法不支持 | |
 | 40600 | 不支持请求的响应类型 | |
-| 40900–40999 | 冲突 | 40901 文件已存在（哈希重复），40902 文档正在处理中，不能重新入库或删除，40903 用户名已存在，40904 不能让系统没有可用的管理员 |
+| 40900–40999 | 冲突 | 40901 文件已存在（哈希重复），40902 文档正在处理中，不能重新入库或删除，40903 用户名已存在，40904 不能让系统没有可用的管理员，40905 该会话正在生成回答（同一会话同时只处理一个提问） |
 | 41300 | 文件过大 | |
 | 41500 | 文件类型不支持 | 业务校验：上传文件的类型不在支持范围内 |
 | 41501 | 请求内容类型不支持 | 框架层：请求的 Content-Type 与接口要求不符 |
-| 42900 | 请求过于频繁 | 问答限流；登录失败 5 次后账号锁定 15 分钟期间也返回它 |
-| 50000–50099 | 服务内部错误 | 50000 未预期的异常，50001 AI 服务不可用，50002 模型调用失败 |
+| 42900 | 请求过于频繁 | 问答限流（每用户任意 60 秒内最多 20 次）；登录失败 5 次后账号锁定 15 分钟期间也返回它 |
+| 50000–50099 | 服务内部错误 | 50000 未预期的异常，50001 AI 服务不可用（连不上、返回非 200、流中途断开），50002 模型调用失败或响应超时 |
 
 HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 
@@ -193,15 +193,15 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 
 文档视图不含存储路径和哈希：`id, kbId, fileName, fileType, fileSize, status, chunkCount, errorMsg, uploadedBy, createdAt, updatedAt`。
 
-**问答**
+**问答**，约定见 `docs/adr/0013-conversations-and-chat-forwarding.md`。会话和消息是个人数据：只有主人能访问，别人的、不存在的、已删除的都是 40400（ADMIN 也一样）。
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/conversations` | `{title?, kbIds[]}` 新建会话 |
-| GET | `/conversations` | 我的会话列表 |
-| GET | `/conversations/{id}/messages` | 消息历史（含引用） |
-| DELETE | `/conversations/{id}` | 删除会话 |
-| POST | `/conversations/{id}/chat` | **SSE**，`{query}`，检索范围为会话创建时的 `kbIds`，见 7.3 和 5.5 |
-| POST | `/messages/{id}/feedback` | `{rating: 1 或 -1, comment?}` |
+| POST | `/conversations` | `{title?, kbIds[]}` 新建会话。`kbIds` 1–50 个，每个都要求调用者是该库成员（40301，ADMIN 对不存在的得 40402）；`title` 最多 200 个字符，省略时用第一次提问的前 30 个字 |
+| GET | `/conversations` | 我的会话（分页，最近有活动的在前）：`{id, title, kbIds, createdAt, updatedAt}` |
+| GET | `/conversations/{id}/messages` | 消息历史（分页，`size` 1–200，默认 50，按时间升序）：`{id, role, content, citations, status, latencyMs, createdAt}`；`citations` 是 5.5 里 `items` 的数组，`user` 消息和失败的回答为 `null` |
+| DELETE | `/conversations/{id}` | 软删除，消息和反馈保留 |
+| POST | `/conversations/{id}/chat` | **SSE**，`{query}`（去空白后 1–2000 个字符），检索范围为会话创建时的 `kbIds` 与当前可访问知识库的交集，见 7.3 和 5.5。响应头提交之前的失败返回 JSON 错误（40001、40400、40301、42900、40905），之后的失败都是 `error` 事件，HTTP 状态码仍是 200 |
+| POST | `/messages/{id}/feedback` | `{rating: 1 或 -1, comment?}`，`comment` 最多 1000 个字符。只能评价自己会话里 `status = OK` 的助手消息（别人的、不存在的 40400；用户消息或失败的回答 40001）；重复提交是更新。返回 `{messageId, rating, comment}` |
 
 **评测与统计（ADMIN）**
 | 方法 | 路径 | 说明 |
@@ -257,7 +257,9 @@ data: {"code": 50002, "message": "模型调用失败"}
 - `citations` 在全部 `token` 之后、`done` 之前发送，没有引用时 `items` 为空数组（始终发送，Java 不需要分情况处理）。
 - `messageId` 由 Java 在转发 `done` 时填入（Python 发送时为 `null`）。模型接口没有返回用量时，`usage` 的两个字段为 `null`。
 - 发送 `error` 之后不再发送 `citations` 和 `done`。
-- Java 在收到 `done` 或 `error` 后落库消息；`citations` 原样存入 `message.citations`，前端点击引用时直接展示，不再额外请求。
+- Java 在收到 `done` 或 `error` 后落库消息；`citations` 事件里的 `items` 数组原样存入 `message.citations`（jsonb 数组），前端点击引用时直接展示，不再额外请求。消息列表接口返回的 `citations` 是同一个数组。
+- Java 先保存助手消息再发 `done`，所以 `messageId` 一定是已经存在的消息。失败、超时或前端中途断开时，保存 `status = ERROR` 的助手消息，内容是已收到的部分文本。
+- Java 自己产生的 `error`（`token` 之前就失败也一样，开始转发后 HTTP 状态码始终是 200）：`50001` "AI 服务不可用"（连不上、上游返回非 200、流在 `done` 之前结束、事件格式不对）、`50002` "模型响应超时"（首 token 超过 15 秒、整个回答超过 60 秒）、`50000` "服务内部错误"（保存失败等）。Python 自己发来的 `error` 原样转发。
 
 ### 5.6 入库任务消息（Redis Stream）
 - Stream：`implmind:ingest`，消费组：`ai-workers`
@@ -373,7 +375,9 @@ LIMIT :top_k;
 - **PDF 噪声清洗**（M1，见 `docs/adr/0007-pdf-noise-cleaning.md`）：在识别标题和切分之前，删除对检索没有价值、还会稀释向量的内容：重复的页眉页脚和页码、目录页、封面页、封面与末页的版权声明和联系方式、只有图片文件名的行、装饰性符号行、控制字符乱码。规则通用、不依赖具体文档；表格结构和 Word、Markdown 不做处理。`INGEST_CLEAN_NOISE`（默认开启）可关闭，评测对比开关两种状态。清洗会删掉过多内容（超过一半）时放弃清洗并告警。
 
 ### 7.3 问答
-1. Java：校验会话归属 → 取会话创建时保存的 `kb_ids`，与用户**当前**可访问的知识库求交集（为空则 40301；权限被收回的库自动排除）→ 限流（每用户每分钟 20 次）→ 保存 user 消息 → 调用 `/internal/chat`。如需换知识库范围，新建会话。
+1. Java：校验会话归属 → 取会话创建时保存的 `kb_ids`，与用户**当前**可访问的知识库求交集（为空则 40301；权限被收回的库自动排除）→ 限流（每用户任意 60 秒内最多 20 次，滑动窗口）→ 获取会话并发锁（同一会话同时只处理一个提问，否则 40905）→ 取历史 → 保存 user 消息 → 提交 SSE 响应头 → 调用 `/internal/chat`。如需换知识库范围，新建会话。
+   - 历史：最近 3 对"提问 + 成功的回答"（6 条）；失败的轮次和没有回答的孤立提问不进入历史。
+   - 转发在请求线程（虚拟线程）里阻塞完成，不使用异步派发，traceId 全程在 MDC 中。
 2. Python：
    - （M4）根据历史改写问题为独立问题；
    - 检索：M1 只做向量 Top-K；M4 改为向量 Top 30 + 关键词 Top 30 → RRF 融合（k=60）→ Rerank → 取前 5；
@@ -482,7 +486,7 @@ LIMIT :top_k;
 | 类型 | 工具 | 覆盖范围 |
 |---|---|---|
 | Java 单元测试 | JUnit 5 + Mockito | 权限判断、文件校验、JWT |
-| Java 集成测试 | Testcontainers（PostgreSQL、Redis） | 上传入库链路、越权访问、SSE 转发（Python 用 WireMock 模拟） |
+| Java 集成测试 | Testcontainers（PostgreSQL、Redis） | 上传入库链路、越权访问、SSE 转发（Python 用测试内的桩服务模拟，可控制时序以测超时和断流） |
 | Python 单元测试 | pytest | 解析、切分、RRF、提示词组装 |
 | Python 集成测试 | pytest + 真实 PostgreSQL | 检索 SQL、权限过滤 |
 | 评测 | `ai/eval/run_eval.py` | 召回率、忠实度、答案正确率、耗时 |
@@ -630,12 +634,13 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`、`0010-user-management.md`）
+### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md` 至 `0013-conversations-and-chat-forwarding.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
 - Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
 - 文档：上传校验（docx、md 的文件头规则）、落盘顺序、投递与补偿细节、文档操作规则（5.3、5.6、7.1，`docs/adr/0012-documents-and-ingest-dispatch.md`）。
 - 知识库与成员：新增错误码 40402；MEMBER 访问不存在的知识库也得 40301；权限缓存的版本号方案；删除知识库同事务写 `delete_kb` 任务（5.2、5.3、7.4，`docs/adr/0011-knowledge-base-permissions.md`）。
 - 用户管理：新增错误码 40903、40904；"至少保留一个可用的管理员"；禁用和重置密码的连带效果（5.2、5.3，`docs/adr/0010-user-management.md`）。
+- 会话与问答：新增错误码 40905；SSE 转发在请求线程里阻塞完成（关闭 ADR 0003 的 traceId 遗留项）；响应头提交前后的错误分界；超时与失败映射；限流用滑动窗口；失败的回答保存为 `ERROR`；历史只取成功的一问一答；`citations` 存 `items` 数组；会话、消息、反馈的规则（5.2、5.3、5.5、7.3、12.1，`docs/adr/0013-conversations-and-chat-forwarding.md`）。
 
 ### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`、`0008-eval-method.md`）
 - 内部接口：明确 `/internal/retrieve` 的参数约束、错误码、"不做阈值过滤"和"缺失 kbIds 不等于全部"（5.4）。
