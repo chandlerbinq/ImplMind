@@ -37,6 +37,12 @@ implmind:
     max-size-mb: ${UPLOAD_MAX_SIZE_MB:50}
   ingest:
     stream: ${INGEST_STREAM:implmind:ingest}
+  chat:
+    # 每用户任意 60 秒内最多提问次数（滑动窗口，ADR 0013）
+    rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}
+    # 外层超时：Python 对大模型另有自己的 LLM_* 限制，这里把向量化和检索的时间也算进去
+    first-token-timeout: ${CHAT_FIRST_TOKEN_TIMEOUT_SECONDS:15}s
+    total-timeout: ${CHAT_TOTAL_TIMEOUT_SECONDS:60}s
 
 mybatis-plus:
   global-config:

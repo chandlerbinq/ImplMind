@@ -29,6 +29,7 @@ public enum ErrorCode {
   DOCUMENT_BUSY(40902, "文档正在处理中，不能重新入库或删除"),
   USERNAME_TAKEN(40903, "用户名已存在"),
   LAST_ADMIN(40904, "不能让系统没有可用的管理员"),
+  CONVERSATION_BUSY(40905, "该会话正在生成回答，请稍后再试"),
 
   FILE_TOO_LARGE(41300, "文件过大"),
   /** 业务校验：上传文件的类型不在支持范围内。 */
