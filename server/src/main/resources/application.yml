@@ -37,6 +37,10 @@ implmind:
     max-size-mb: ${UPLOAD_MAX_SIZE_MB:50}
   ingest:
     stream: ${INGEST_STREAM:implmind:ingest}
+  ai:
+    base-url: ${AI_BASE_URL:http://localhost:8000}
+    # 没有默认值：缺失或过短时启动失败（与 Python 一致）
+    internal-token: ${INTERNAL_TOKEN}
   chat:
     # 每用户任意 60 秒内最多提问次数（滑动窗口，ADR 0013）
     rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}

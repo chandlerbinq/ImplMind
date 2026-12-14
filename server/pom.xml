@@ -121,6 +121,7 @@
             <REDIS_PASSWORD>test-only</REDIS_PASSWORD>
             <JWT_SECRET>test-only-jwt-secret-0123456789abcdef-test-only</JWT_SECRET>
             <ADMIN_PASSWORD>test-only-admin-pw</ADMIN_PASSWORD>
+            <INTERNAL_TOKEN>test-only-internal-token-0123456789</INTERNAL_TOKEN>
             <UPLOAD_DIR>${project.build.directory}/test-uploads</UPLOAD_DIR>
           </environmentVariables>
         </configuration>

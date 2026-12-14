@@ -5,5 +5,5 @@ import org.springframework.context.annotation.Configuration;
 
 /** 问答相关的配置。 */
 @Configuration
-@EnableConfigurationProperties(ChatProperties.class)
+@EnableConfigurationProperties({ChatProperties.class, AiProperties.class})
 public class ChatConfig {}
