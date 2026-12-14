@@ -410,6 +410,7 @@ LIMIT :top_k;
 - 初始管理员：Java 启动时若 `sys_user` 表为空，用环境变量 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 创建 ADMIN 账号；表不为空则忽略。密码不写入 Flyway 脚本和 Git。
 - JWT：access token 30 分钟（HS256，`JWT_SECRET` 至少 32 字节，启动自检），refresh token 7 天，是不透明随机串，Redis 只存摘要，每次刷新轮换，以支持登出作废。
 - 所有 SQL 参数化；MyBatis 禁用 `${}` 拼接用户输入。
+- Python 用受限的数据库角色 `implmind_ai` 连接，不使用属主账号：`chunk` 读、写入、删除；`document` 只能改 `status`、`chunk_count`、`error_msg`；`ingest_task` 只能改状态相关的列（不含 `published_at`）；`knowledge_base` 只读；用户、会话、消息、反馈等表读不到。角色没有口令地被创建，Java 每次启动按 `AI_DB_PASSWORD` 同步口令。`ai` 的容器不应获得 `POSTGRES_PASSWORD`（`docs/adr/0014-python-database-role.md`）。
 - 上传校验见 7.1；存储路径不使用用户提供的文件名。
 - 密钥（数据库密码、JWT 密钥、INTERNAL_TOKEN、模型 API key）只通过环境变量注入；`.env` 不入库，只提交 `.env.example`。
 - 容器的口令经环境变量注入，不出现在容器的启动命令里，但 `docker inspect` 仍能看到；能执行 docker 命令的用户等同于 root，这是单用户部署下接受的边界。
@@ -585,7 +586,7 @@ LIMIT :top_k;
 - [ ] 上传校验、存储、事务后投递、补偿投递定时任务、文档状态机
 - [ ] 会话、SSE 转发与消息落库、反馈
 - [ ] 限流、权限缓存
-- [ ] Python 专用的数据库角色 `implmind_ai`（Flyway V2 脚本创建）：`chunk` 可读写，`document`、`ingest_task` 只能更新状态相关的列，其余表只读；Python 改用该角色连接（ADR 0003 的遗留项，M1 没有做：角色要由 Java 侧的 Flyway 脚本创建）
+- [ ] Python 专用的数据库角色 `implmind_ai`（Flyway V2 脚本创建，口令由 Java 启动时按 `AI_DB_PASSWORD` 同步）：`chunk` 可读、写入、删除，`document`、`ingest_task` 只能更新状态相关的列，只读 `knowledge_base`，其余表一律无权限；Python 改用该角色连接（ADR 0003 的遗留项，细节见 `docs/adr/0014-python-database-role.md`）
 - [ ] 集成测试：越权、重复上传、SSE
 - **验收**：通过接口文档走通全部流程；越权测试通过
 
@@ -634,9 +635,9 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md` 至 `0013-conversations-and-chat-forwarding.md`）
+### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md` 至 `0014-python-database-role.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
-- Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
+- Python 专用数据库角色 `implmind_ai`：Flyway V2 创建并授权，口令由 Java 启动时同步，Python 服务进程改用它连接；授权比原先写的"其余表只读"更严，不给用户表和会话消息表（第 8、14 节，`docs/adr/0014-python-database-role.md`）。
 - 文档：上传校验（docx、md 的文件头规则）、落盘顺序、投递与补偿细节、文档操作规则（5.3、5.6、7.1，`docs/adr/0012-documents-and-ingest-dispatch.md`）。
 - 知识库与成员：新增错误码 40402；MEMBER 访问不存在的知识库也得 40301；权限缓存的版本号方案；删除知识库同事务写 `delete_kb` 任务（5.2、5.3、7.4，`docs/adr/0011-knowledge-base-permissions.md`）。
 - 用户管理：新增错误码 40903、40904；"至少保留一个可用的管理员"；禁用和重置密码的连带效果（5.2、5.3，`docs/adr/0010-user-management.md`）。
