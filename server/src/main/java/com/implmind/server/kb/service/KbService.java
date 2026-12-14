@@ -106,21 +106,19 @@ public class KbService {
 
   /** 软删除，并在同一个事务里写一条 delete_kb 任务（异步清理 chunk）。投递到 Stream 由第 4 步的投递和补偿任务负责。 */
   public void delete(long id) {
-    List<Long> memberIds =
-        tx.execute(status -> {
-          List<Long> ids = members.findUserIdsByKb(id);
-          // 软删除只更新还没删除的行：两个请求同时删除，只有一个能得到 1
-          if (knowledgeBases.deleteById(id) == 0) {
-            throw new BusinessException(ErrorCode.KB_NOT_FOUND);
-          }
-          IngestTask task = new IngestTask();
-          task.setKbId(id);
-          task.setAction("delete_kb");
-          tasks.insert(task);
-          return ids;
-        });
-    // 事务提交之后：这些人的权限里不应该再有这个库
-    access.invalidate(memberIds);
+    tx.executeWithoutResult(status -> {
+      // 软删除只更新还没删除的行：两个请求同时删除，只有一个能得到 1
+      if (knowledgeBases.deleteById(id) == 0) {
+        throw new BusinessException(ErrorCode.KB_NOT_FOUND);
+      }
+      IngestTask task = new IngestTask();
+      task.setKbId(id);
+      task.setAction("delete_kb");
+      tasks.insert(task);
+    });
+    // 事务提交之后再读成员：kb_member 不删，所以读到的是全部成员，包括在删除提交之前刚加入的人。
+    // 在事务里读的话，刚好在这个间隙加入并已经缓存了权限的人会漏掉，最多多留 10 分钟的访问权
+    access.invalidate(members.findUserIdsByKb(id));
     log.info("删除知识库 kbId={}", id);
   }
 

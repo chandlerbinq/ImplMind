@@ -1,11 +1,16 @@
 package com.implmind.server.kb;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.implmind.server.ApiTestSupport;
+import com.implmind.server.kb.mapper.KbMemberMapper;
+import com.implmind.server.kb.mapper.KnowledgeBaseMapper;
 import com.implmind.server.kb.service.KbAccessCache;
 import com.implmind.server.kb.service.KbAccessService;
 import com.implmind.server.security.AuthUser;
@@ -30,6 +35,8 @@ class KbIntegrationTest extends ApiTestSupport {
 
   @Autowired KbAccessService access;
   @Autowired KbAccessCache cache;
+  @Autowired KbMemberMapper members;
+  @Autowired KnowledgeBaseMapper knowledgeBases;
 
   private long rootId;
   private long mgrId;
@@ -458,6 +465,14 @@ class KbIntegrationTest extends ApiTestSupport {
   }
 
   @Test
+  void membersAreSortedByUsernameNotByWhenTheyJoined() throws Exception {
+    addMember(kb, createUser("aaa-late", PASSWORD, "MEMBER", true), "VIEWER");
+    MvcResult result = members(mgr, kb, "");
+    assertThat(JsonPath.<List<String>>read(body(result), "$.data.items[*].username"))
+        .containsExactly("aaa-late", "mgr", "viewer");
+  }
+
+  @Test
   void memberListIsPaged() throws Exception {
     for (int i = 1; i <= 5; i++) {
       addMember(kb, createUser("extra" + i, PASSWORD, "MEMBER", true), "VIEWER");
@@ -673,6 +688,29 @@ class KbIntegrationTest extends ApiTestSupport {
 
     assertThat(access.accessible(authUser(outsiderId, "MEMBER"))).containsEntry(kb, KbRole.VIEWER);
     assertThat(kbNames(outsider)).containsExactly("Main");
+  }
+
+  @Test
+  void aSlowReaderThatStraddlesAChangeDoesNotPoisonTheCache() throws Exception {
+    // 读请求读完旧数据之后、写缓存之前，变更提交并让缓存失效。它写回的必须是旧版本的键
+    KbMemberMapper realMapper = members;
+    KbMemberMapper straddling = mock(KbMemberMapper.class, delegatesTo(realMapper));
+    long other = createKb("Other");
+    doAnswer(
+            invocation -> {
+              Object oldData = realMapper.findRolesByUser(outsiderId);
+              addMember(other, outsiderId, "VIEWER"); // 变更提交
+              cache.invalidate(outsiderId); // 并让缓存失效
+              return oldData;
+            })
+        .when(straddling)
+        .findRolesByUser(outsiderId);
+    KbAccessService slowReader = new KbAccessService(knowledgeBases, straddling, cache);
+
+    assertThat(slowReader.accessible(authUser(outsiderId, "MEMBER"))).isEmpty(); // 它读到的是旧数据
+
+    // 别的请求必须看到新数据，而不是被那份旧数据"毒化"的缓存
+    assertThat(access.accessible(authUser(outsiderId, "MEMBER"))).containsKey(other);
   }
 
   @Test
