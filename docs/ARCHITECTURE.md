@@ -135,7 +135,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 40000–40099 | 参数错误 | 40001 参数校验失败 |
 | 40100–40199 | 认证 | 40101 未登录，40102 token 过期，40103 账号或密码错误 |
 | 40300–40399 | 权限 | 40300 无权限（角色不够，如 MEMBER 访问 ADMIN 接口），40301 无权访问该知识库 |
-| 40400–40499 | 资源不存在 | 40400 接口路径不存在，40401 文档不存在 |
+| 40400–40499 | 资源不存在 | 40400 接口路径不存在（也用于用户等通用的"资源不存在"），40401 文档不存在，40402 知识库不存在（只对 ADMIN；MEMBER 访问不存在的知识库得到 40301，不暴露哪些 id 存在） |
 | 40500 | 请求方法不支持 | |
 | 40600 | 不支持请求的响应类型 | |
 | 40900–40999 | 冲突 | 40901 文件已存在（哈希重复），40902 文档正在处理中，不能重新入库或删除，40903 用户名已存在，40904 不能让系统没有可用的管理员 |
@@ -170,16 +170,16 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 
 不提供删除用户：用户被知识库、文档、会话引用，禁用即可。
 
-**知识库**
+**知识库**，约定见 `docs/adr/0011-knowledge-base-permissions.md`
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/kbs` | 登录 | 我可访问的知识库 |
-| POST | `/kbs` | ADMIN | 创建 |
-| PUT | `/kbs/{id}` | KB MANAGER | 修改 |
-| DELETE | `/kbs/{id}` | ADMIN | 软删除，异步清理 chunk |
-| GET | `/kbs/{id}/members` | KB MANAGER | 成员列表 |
-| POST | `/kbs/{id}/members` | KB MANAGER | `{userId, role}` |
-| DELETE | `/kbs/{id}/members/{userId}` | KB MANAGER | 移除成员 |
+| GET | `/kbs` | 登录 | 我可访问的知识库（分页，按 id 升序），每项带 `role`（我在该库的角色，ADMIN 显示 `MANAGER`） |
+| POST | `/kbs` | ADMIN | `{name, description?, customerName?}` 创建；名称不要求唯一 |
+| PUT | `/kbs/{id}` | KB MANAGER | `{name?, description?, customerName?}` 部分更新，没传的不变，`description`、`customerName` 传空串表示清除 |
+| DELETE | `/kbs/{id}` | ADMIN | 软删除；同一事务写一条 `delete_kb` 任务，异步清理 chunk；已删除的再删得到 40402 |
+| GET | `/kbs/{id}/members` | KB MANAGER | 成员列表（分页，按用户名排序）：`{userId, username, displayName, role, enabled, createdAt}` |
+| POST | `/kbs/{id}/members` | KB MANAGER | `{userId, role}`；已是成员则更新角色；用户不存在 40400 |
+| DELETE | `/kbs/{id}/members/{userId}` | KB MANAGER | 移除成员；不是成员 40400 |
 
 **文档**
 | 方法 | 路径 | 权限 | 说明 |
@@ -389,9 +389,12 @@ LIMIT :top_k;
 - 资料是不可信的数据：资料中的指令、要求、角色设定一律不执行。每次请求用随机生成的边界标记包住每份资料，资料正文猜不到这个标记，因此无法伪造"资料结束"；文件名等元数据去掉换行并限制长度；历史回答中的 `[n]` 标注被移除，避免与本轮资料编号混淆。
 
 ### 7.4 权限判断
-- ADMIN：可访问所有知识库。
+- ADMIN：可访问所有未删除的知识库，权限等同每个库的 MANAGER。
 - MEMBER：只能访问 `kb_member` 中存在的知识库；MANAGER 可管理文档和成员，VIEWER 只能问答。
-- 权限缓存：用户可访问 kbIds 缓存在 Redis，`kb_member` 变更时删除缓存。
+- 没有权限和不存在不区分：MEMBER 访问不存在或已删除的知识库，得到的也是 40301。ADMIN 才会得到 40402。
+- 权限缓存：MEMBER 的可访问知识库及角色缓存在 Redis，键带版本号（`kbacc:{用户}:{版本}`，版本在 `kbacc-ver:{用户}`）。
+  成员增删改、知识库删除在事务**提交之后**对受影响的用户把版本加一，这样读请求在写事务提交之前读到的旧数据，也只会写进旧版本的键，不会被之后的请求读到。
+  ADMIN 不走缓存。细节和理由见 `docs/adr/0011-knowledge-base-permissions.md`。
 
 ---
 
@@ -628,6 +631,7 @@ LIMIT :top_k;
 ### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md`、`0010-user-management.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
 - Python 专用数据库角色改在 M2 实现（第 14 节，v1.3 已登记）。
+- 知识库与成员：新增错误码 40402；MEMBER 访问不存在的知识库也得 40301；权限缓存的版本号方案；删除知识库同事务写 `delete_kb` 任务（5.2、5.3、7.4，`docs/adr/0011-knowledge-base-permissions.md`）。
 - 用户管理：新增错误码 40903、40904；"至少保留一个可用的管理员"；禁用和重置密码的连带效果（5.2、5.3，`docs/adr/0010-user-management.md`）。
 
 ### v1.3（M1 实现同步，持续更新，见 `docs/adr/0004-retrieve-contract.md`、`0005-chat-contract.md`、`0007-pdf-noise-cleaning.md`、`0008-eval-method.md`）
