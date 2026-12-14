@@ -200,7 +200,7 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 | GET | `/conversations` | 我的会话（分页，最近有活动的在前）：`{id, title, kbIds, createdAt, updatedAt}` |
 | GET | `/conversations/{id}/messages` | 消息历史（分页，`size` 1–200，默认 50，按时间升序）：`{id, role, content, citations, status, latencyMs, createdAt}`；`citations` 是 5.5 里 `items` 的数组，`user` 消息和失败的回答为 `null` |
 | DELETE | `/conversations/{id}` | 软删除，消息和反馈保留 |
-| POST | `/conversations/{id}/chat` | **SSE**，`{query}`（去空白后 1–2000 个字符），检索范围为会话创建时的 `kbIds` 与当前可访问知识库的交集，见 7.3 和 5.5。响应头提交之前的失败返回 JSON 错误（40001、40400、40301、42900、40905），之后的失败都是 `error` 事件，HTTP 状态码仍是 200 |
+| POST | `/conversations/{id}/chat` | **SSE**，`{query}`（去首尾空白后不能为空，最多 2000 个字符），检索范围为会话创建时的 `kbIds` 与当前可访问知识库的交集，见 7.3 和 5.5。响应头提交之前的失败返回 JSON 错误（40001、40400、40301、42900、40905），之后的失败都是 `error` 事件，HTTP 状态码仍是 200 |
 | POST | `/messages/{id}/feedback` | `{rating: 1 或 -1, comment?}`，`comment` 最多 1000 个字符。只能评价自己会话里 `status = OK` 的助手消息（别人的、不存在的 40400；用户消息或失败的回答 40001）；重复提交是更新。返回 `{messageId, rating, comment}` |
 
 **评测与统计（ADMIN）**
