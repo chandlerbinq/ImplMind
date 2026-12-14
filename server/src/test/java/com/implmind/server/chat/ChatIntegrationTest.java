@@ -301,8 +301,9 @@ class ChatIntegrationTest extends ApiTestSupport {
 
   @Test
   void askingMovesTheConversationToTheTopOfTheList() throws Exception {
-    long older = newConversation(alice, kbA);
-    long newer = newConversation(alice, kbA);
+    // 两个会话都有自己的标题：提问不会再改标题，会话列表的顺序只取决于"最近活动"
+    long older = namedConversation(alice, "较早的", kbA);
+    long newer = namedConversation(alice, "较晚的", kbA);
     assertThat(read(getWith("/api/v1/conversations", alice), "$.data.items[0].id"))
         .isEqualTo(Long.toString(newer));
 
@@ -310,6 +311,17 @@ class ChatIntegrationTest extends ApiTestSupport {
 
     assertThat(read(getWith("/api/v1/conversations", alice), "$.data.items[0].id"))
         .isEqualTo(Long.toString(older));
+    // 再问一次较晚的，又回到最前面
+    chat(alice, newer, "q");
+    assertThat(read(getWith("/api/v1/conversations", alice), "$.data.items[0].id"))
+        .isEqualTo(Long.toString(newer));
+  }
+
+  private long namedConversation(String token, String title, Object... kbIds) throws Exception {
+    MvcResult result =
+        send(post("/api/v1/conversations"), token, Map.of("title", title, "kbIds", List.of(kbIds)));
+    assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(200);
+    return Long.parseLong(read(result, "$.data.id"));
   }
 
   @Test
@@ -391,7 +403,7 @@ class ChatIntegrationTest extends ApiTestSupport {
         token("答"),
         citations(List.of()),
         "event: done\ndata: {\"messageId\":null,\"usage\":{\"promptTokens\":99999999999,"
-            + "\"completionTokens\":2.5},\"latencyMs\":7}\n\n");
+            + "\"completionTokens\":2.0},\"latencyMs\":7}\n\n");
     long conversation = newConversation(alice, kbA);
 
     MvcResult result = chat(alice, conversation, "q");
@@ -667,6 +679,19 @@ class ChatIntegrationTest extends ApiTestSupport {
   }
 
   @Test
+  void theLimitCountsAUsersQuestionsAcrossAllTheirConversations() throws Exception {
+    long first = newConversation(alice, kbA);
+    long second = newConversation(alice, kbA);
+    for (int i = 0; i < 10; i++) {
+      chat(alice, first, "甲" + i);
+      chat(alice, second, "乙" + i);
+    }
+
+    assertError(chat(alice, first, "多一个"), 429, 42900);
+    assertError(chat(alice, second, "多一个"), 429, 42900);
+  }
+
+  @Test
   void aConversationThatIsAlreadyAnsweringRefusesAnotherQuestion() throws Exception {
     long conversation = newConversation(alice, kbA);
     ChatLock.Lease busy = chatLock.tryAcquire(conversation).orElseThrow();
@@ -788,6 +813,8 @@ class ChatIntegrationTest extends ApiTestSupport {
         "{\"code\":50100,\"message\":\"x\"}",
         "{\"code\":49999,\"message\":\"x\"}",
         "{\"code\":\"50002\",\"message\":\"x\"}",
+        // 值是整数的小数（50002.0）能被转成 int，所以光靠"能转 int"拦不住，要求必须是整数类型
+        "{\"code\":50002.0,\"message\":\"x\"}",
         "{\"code\":50002.5,\"message\":\"x\"}",
         "{\"code\":50002}",
         "{\"code\":50002,\"message\":\"\"}",
@@ -835,7 +862,11 @@ class ChatIntegrationTest extends ApiTestSupport {
     answerWith(badEvent);
     long conversation = newConversation(alice, kbA);
 
-    assertFailed(chat(alice, conversation, "q"), conversation, 50001, "AI 服务不可用", "");
+    MvcResult result = chat(alice, conversation, "q");
+
+    assertFailed(result, conversation, 50001, "AI 服务不可用", "");
+    // 格式不对的事件本身不能被转发给前端，前端只会看到 error
+    assertThat(names(result)).containsExactly("error");
   }
 
   @Test
