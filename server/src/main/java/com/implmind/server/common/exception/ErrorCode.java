@@ -25,6 +25,8 @@ public enum ErrorCode {
 
   FILE_DUPLICATED(40901, "文件已存在"),
   DOCUMENT_BUSY(40902, "文档正在处理中，不能重新入库或删除"),
+  USERNAME_TAKEN(40903, "用户名已存在"),
+  LAST_ADMIN(40904, "不能让系统没有可用的管理员"),
 
   FILE_TOO_LARGE(41300, "文件过大"),
   /** 业务校验：上传文件的类型不在支持范围内。 */

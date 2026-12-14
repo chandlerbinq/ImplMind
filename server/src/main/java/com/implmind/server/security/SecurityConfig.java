@@ -41,6 +41,10 @@ public class SecurityConfig {
                 .permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**")
                 .permitAll()
+                // ADMIN 专用的接口集中列在这里：URL 规则在过滤器链里，先于参数解析和校验，
+                // MEMBER 带着错误的请求体也得到 403，而不是 400
+                .requestMatchers("/api/v1/users", "/api/v1/users/**")
+                .hasRole("ADMIN")
                 // 其余全部要登录，包括不存在的路径：未登录得到 401，不泄露路径是否存在
                 .anyRequest()
                 .authenticated())

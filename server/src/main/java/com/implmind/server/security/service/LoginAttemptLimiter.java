@@ -60,6 +60,12 @@ public class LoginAttemptLimiter {
     redis.delete("login:fail:" + digest(username));
   }
 
+  /** 清除失败计数和锁定（管理员重置密码时，帮被锁住的用户恢复）。 */
+  public void clear(String username) {
+    String id = digest(username);
+    redis.delete(List.of("login:fail:" + id, "login:lock:" + id));
+  }
+
   public Duration lockDuration() {
     return lockDuration;
   }
