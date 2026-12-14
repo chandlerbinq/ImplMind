@@ -12,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.lang.Nullable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -50,6 +52,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             .collect(Collectors.joining("; "));
     return respond(
         400, ApiResponse.error(ErrorCode.VALIDATION_FAILED, validationMessage(detail)), null);
+  }
+
+  /**
+   * 方法级权限（{@code @PreAuthorize}）拒绝时抛出。不处理的话会落进下面的"未预期异常"变成 500。 过滤器链里的 401、403 另由 JsonAuthHandlers
+   * 处理。
+   */
+  @ExceptionHandler(AccessDeniedException.class)
+  public ResponseEntity<Object> handleAccessDenied(AccessDeniedException ex) {
+    return respond(
+        403, ApiResponse.error(ErrorCode.FORBIDDEN, ErrorCode.FORBIDDEN.message()), null);
+  }
+
+  @ExceptionHandler(AuthenticationException.class)
+  public ResponseEntity<Object> handleAuthentication(AuthenticationException ex) {
+    return respond(
+        401, ApiResponse.error(ErrorCode.UNAUTHORIZED, ErrorCode.UNAUTHORIZED.message()), null);
   }
 
   @ExceptionHandler(Exception.class)

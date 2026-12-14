@@ -18,6 +18,16 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+implmind:
+  security:
+    # 没有默认值：缺失、过短或还是示例值时启动失败（ADR 0009）
+    jwt-secret: ${JWT_SECRET}
+    access-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:30}
+    refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:7}
+    # 初始管理员，仅在用户表为空时使用
+    admin-username: ${ADMIN_USERNAME:admin}
+    admin-password: ${ADMIN_PASSWORD:}
+
 mybatis-plus:
   global-config:
     banner: false

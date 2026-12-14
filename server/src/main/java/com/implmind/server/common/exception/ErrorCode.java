@@ -14,6 +14,8 @@ public enum ErrorCode {
   TOKEN_EXPIRED(40102, "登录已过期"),
   BAD_CREDENTIALS(40103, "账号或密码错误"),
 
+  /** 已登录但角色不够（如 MEMBER 访问 ADMIN 接口）。无权访问某个知识库用 40301。 */
+  FORBIDDEN(40300, "无权限"),
   KB_ACCESS_DENIED(40301, "无权访问该知识库"),
 
   NOT_FOUND(40400, "资源不存在"),

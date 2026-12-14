@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.implmind.server.PermitAllSecurityConfig;
 import com.implmind.server.common.exception.BusinessException;
 import com.implmind.server.common.exception.ErrorCode;
 import com.implmind.server.common.exception.GlobalExceptionHandler;
@@ -41,7 +42,12 @@ import org.springframework.web.bind.annotation.RestController;
 /** 统一响应、全局异常处理、traceId 过滤器。只加载 Web 层，不需要数据库和 Docker。 */
 @WebMvcTest(CommonWebTest.TestController.class)
 // 测试类的内部类不会被组件扫描，必须显式导入
-@Import({GlobalExceptionHandler.class, TraceIdFilter.class, CommonWebTest.TestController.class})
+@Import({
+  GlobalExceptionHandler.class,
+  TraceIdFilter.class,
+  CommonWebTest.TestController.class,
+  PermitAllSecurityConfig.class
+})
 class CommonWebTest {
 
   @Autowired MockMvc mockMvc;
