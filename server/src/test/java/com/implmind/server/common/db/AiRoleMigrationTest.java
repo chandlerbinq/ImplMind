@@ -134,6 +134,26 @@ class AiRoleMigrationTest {
   }
 
   @Test
+  void theRoleKeepsAccessToTheSchemaEvenWhenPublicAccessWasRevokedAsHardening() throws Exception {
+    String v2 =
+        Files.readString(
+            Path.of("src/main/resources/db/migration/V2__ai_role.sql"), StandardCharsets.UTF_8);
+    String database = postgres.getDatabaseName();
+    try (Connection conn = owner(database);
+        Statement statement = conn.createStatement()) {
+      // 常见的加固：不让所有人使用 public 模式。角色必须靠 V2 里显式的 USAGE 授权保住访问
+      statement.execute("REVOKE USAGE ON SCHEMA public FROM PUBLIC");
+      try {
+        statement.execute(v2);
+        assertThat(has(database, "SELECT has_schema_privilege('implmind_ai', 'public', 'USAGE')"))
+            .isTrue();
+      } finally {
+        statement.execute("GRANT USAGE ON SCHEMA public TO PUBLIC");
+      }
+    }
+  }
+
+  @Test
   void theScriptCanBeRunAgainOnTheSameDatabaseWithoutError() throws Exception {
     // Python 的测试夹具和开发工具都是把迁移脚本原样执行，不经过 Flyway 的版本表
     String v2 =
