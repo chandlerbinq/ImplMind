@@ -2,6 +2,7 @@ package com.implmind.server.user.dto;
 
 import com.implmind.server.common.validation.CleanText;
 import com.implmind.server.security.ValidPassword;
+import com.implmind.server.user.UserRules;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -10,7 +11,9 @@ import jakarta.validation.constraints.Size;
 
 /** 规则和原因见 docs/adr/0010-user-management.md。 */
 public record CreateUserRequest(
-    @NotBlank @Size(max = 64) @Pattern(regexp = "[A-Za-z0-9_.@-]*", message = "只能包含字母、数字和 _ . @ -")
+    @NotBlank
+        @Size(max = 64)
+        @Pattern(regexp = UserRules.USERNAME_REGEX, message = UserRules.USERNAME_MESSAGE)
         String username,
     @NotNull @ValidPassword String password,
     @NotBlank @Size(max = 100) @CleanText String displayName,

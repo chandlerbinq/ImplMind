@@ -2,6 +2,7 @@ package com.implmind.server.security.service;
 
 import com.implmind.server.security.PasswordPolicy;
 import com.implmind.server.security.SecurityProperties;
+import com.implmind.server.user.UserRules;
 import com.implmind.server.user.mapper.SysUserMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,8 +39,10 @@ public class InitialAdminInitializer implements ApplicationRunner {
       return;
     }
     String username = props.adminUsername();
-    if (username == null || username.isBlank() || username.length() > 64) {
-      throw new IllegalStateException("用户表为空，需要创建初始管理员：ADMIN_USERNAME 必须是 1–64 个字符");
+    if (!UserRules.isValidUsername(username)) {
+      // 与创建用户的接口同一条规则（ADR 0016 S11）：否则用这个账号登录后，别的地方对它的处理会不一致
+      throw new IllegalStateException(
+          "用户表为空，需要创建初始管理员：ADMIN_USERNAME " + UserRules.USERNAME_MESSAGE);
     }
     if (!PasswordPolicy.isValid(props.adminPassword())) {
       // 只说明规则，不回显口令

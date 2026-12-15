@@ -103,11 +103,24 @@ class InitialAdminInitializerTest {
 
   @Test
   void aBadUsernameRefusesToStart() {
-    for (String bad : new String[] {"", "  ", null, "n".repeat(65)}) {
+    // 与创建用户的接口同一条规则：含空格、中文、斜杠、NUL 的用户名也不行
+    for (String bad :
+        new String[] {
+          "", "  ", null, "n".repeat(65), "a b", "管理员", "a/b", "a\u0000b", "a;b", "名字"
+        }) {
       assertThatThrownBy(() -> run(bad, "a-good-password"))
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining("ADMIN_USERNAME");
     }
+  }
+
+  @Test
+  void theUsernameCharactersThatTheUserApiAllowsAreAllAccepted() {
+    run("A_b.c@d-9", "a-good-password");
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_user", Integer.class)).isEqualTo(1);
+    emptyTable();
+    run("n".repeat(64), "a-good-password");
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_user", Integer.class)).isEqualTo(1);
   }
 
   @Test
