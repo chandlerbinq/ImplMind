@@ -10,9 +10,12 @@ import java.io.Reader;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -40,6 +43,24 @@ public class UploadStorage {
   private static final byte[] PDF_MAGIC = "%PDF-".getBytes(StandardCharsets.US_ASCII);
   private static final byte[] ZIP_MAGIC = {'P', 'K', 3, 4};
 
+  /**
+   * 目录 {@code rwxr-x---}、文件 {@code rw-r-----}（docs/adr/0016 I4）。{@code Files.createTempFile} 默认是
+   * {@code rw-------}，改名后保留：Java 和 Python 是同一个用户时没事，M3 里 ai 容器如果是另一个用户， 读文件会得到权限错误，现象是"重试 3
+   * 次后失败"，看上去像共享卷故障。约定：两个容器以同一个组运行。 不是 POSIX 文件系统（开发机上的 Windows）时不设置。
+   */
+  private static final FileAttribute<?>[] DIRECTORY_PERMISSIONS = posixAttribute("rwxr-x---");
+
+  private static final FileAttribute<?>[] FILE_PERMISSIONS = posixAttribute("rw-r-----");
+
+  private static FileAttribute<?>[] posixAttribute(String permissions) {
+    if (!FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      return new FileAttribute<?>[0];
+    }
+    return new FileAttribute<?>[] {
+      PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions))
+    };
+  }
+
   private final UploadProperties props;
 
   public UploadStorage(UploadProperties props) {
@@ -54,8 +75,8 @@ public class UploadStorage {
     String type = typeOf(fileName);
 
     Path dir = kbDir(kbId);
-    Files.createDirectories(dir);
-    Path temp = Files.createTempFile(dir, ".upload-", ".tmp");
+    Files.createDirectories(dir, DIRECTORY_PERMISSIONS);
+    Path temp = Files.createTempFile(dir, ".upload-", ".tmp", FILE_PERMISSIONS);
     boolean ok = false;
     try {
       MessageDigest digest = newDigest();

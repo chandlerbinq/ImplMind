@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
@@ -278,6 +279,36 @@ class UploadStorageTest {
   }
 
   // ------------------------------------------------------------------ 落盘
+
+  @Test
+  void theStoredFileIsReadableByTheGroupSoThePythonContainerCanReadIt() throws Exception {
+    // 默认的临时文件是 rw-------，改名后保留：另一个用户（容器）读不了（ADR 0016 I4）
+    UploadStorage.Inspected upload = inspect("a.pdf", TestFiles.pdf());
+    assertThat(Files.getPosixFilePermissions(upload.tempFile()))
+        .as("暂存的临时文件")
+        .isEqualTo(PosixFilePermissions.fromString("rw-r-----"));
+
+    String relative = storage.promote(upload, 7);
+
+    Path stored = root.resolve(relative);
+    assertThat(Files.getPosixFilePermissions(stored))
+        .isEqualTo(PosixFilePermissions.fromString("rw-r-----"));
+    assertThat(Files.getPosixFilePermissions(stored.getParent()))
+        .as("知识库目录")
+        .isEqualTo(PosixFilePermissions.fromString("rwxr-x---"));
+  }
+
+  @Test
+  void anExistingDirectoryKeepsItsPermissions() throws Exception {
+    Path existing = root.resolve("7");
+    Files.createDirectories(existing);
+    Files.setPosixFilePermissions(existing, PosixFilePermissions.fromString("rwxrwxr-x"));
+
+    inspect("a.pdf", TestFiles.pdf());
+
+    assertThat(Files.getPosixFilePermissions(existing))
+        .isEqualTo(PosixFilePermissions.fromString("rwxrwxr-x"));
+  }
 
   @Test
   void promoteMovesTheTempFileToAGeneratedNameWithoutAnyUserText() throws Exception {
