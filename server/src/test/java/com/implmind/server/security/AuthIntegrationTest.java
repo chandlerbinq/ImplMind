@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -177,6 +178,33 @@ class AuthIntegrationTest {
     assertThat(lockKeys).hasSize(1);
     assertThat(redis.getExpire(lockKeys.iterator().next(), TimeUnit.SECONDS))
         .isBetween(14L * 60, 15L * 60);
+  }
+
+  @Test
+  void concurrentWrongPasswordsCannotTryMoreThanFiveGuesses() throws Exception {
+    createUser("alice", "correct-horse", "MEMBER", true);
+    List<Callable<Integer>> attempts = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      int n = i;
+      attempts.add(() -> login("alice", "wrong-" + n).getResponse().getStatus());
+    }
+
+    int wrong = 0;
+    int refused = 0;
+    try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      for (Future<Integer> status : executor.invokeAll(attempts)) {
+        switch (status.get()) {
+          case 401 -> wrong++;
+          case 429 -> refused++;
+          default -> throw new AssertionError("意外的状态码 " + status.get());
+        }
+      }
+    }
+
+    // 先检查锁、验证完才计数的写法，40 个请求会都通过检查：这里只有 5 个真正比对了口令
+    assertThat(wrong).as("真正比对了口令的请求数").isEqualTo(5);
+    assertThat(refused).isEqualTo(35);
+    assertError(login("alice", "correct-horse"), 429, 42900);
   }
 
   @Test

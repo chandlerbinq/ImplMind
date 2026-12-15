@@ -43,7 +43,8 @@ public class AuthService {
   }
 
   public TokenResponse login(String username, String password) {
-    if (limiter.isLocked(username)) {
+    // 先计数、后验证：并发的请求在这里就被挡住，不会都去做 60 多毫秒的 BCrypt（ADR 0016 I2）
+    if (!limiter.tryAttempt(username)) {
       // 锁定期间不检查密码：继续检查，攻击者仍然可以无限次地试
       throw new BusinessException(
           ErrorCode.TOO_MANY_REQUESTS,
