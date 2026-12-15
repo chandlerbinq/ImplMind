@@ -54,11 +54,10 @@ public class IngestCompensator {
     int batch = props.compensationBatch();
     List<IngestTask> unpublished =
         tasks.findUnpublished(props.compensationMinAge().toMillis() / 1000.0, batch);
+    // 批量由两类共用：前一类占满了，余量是 0，LIMIT 0 查不出任何行
     List<IngestTask> lost =
-        unpublished.size() >= batch
-            ? List.of()
-            : tasks.findPublishedButStillPending(
-                props.republishAfter().toMillis() / 1000.0, batch - unpublished.size());
+        tasks.findPublishedButStillPending(
+            props.republishAfter().toMillis() / 1000.0, batch - unpublished.size());
 
     int published = 0;
     for (IngestTask task : unpublished) {

@@ -877,6 +877,31 @@ class DocumentIntegrationTest extends ApiTestSupport {
   }
 
   @Test
+  void aFailedRepublishOfALostTaskIsNeitherCountedNorRefreshed() throws Exception {
+    long doc = uploadedDoc("a.pdf", "lostfail");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    long lost = insertPublishedTask("reindex", doc, "PENDING", "45 minutes", "50 minutes");
+    redis.opsForValue().set(ingest.stream(), "not a stream"); // XADD 会失败
+
+    assertThat(compensator.republishPending()).isZero();
+
+    // 没投成就不能刷新投递时间，否则这个任务要再等 30 分钟才有下一次机会
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT published_at < now() - interval '40 minutes' FROM ingest_task WHERE id = ?",
+                Boolean.class,
+                lost))
+        .isTrue();
+
+    redis.delete(ingest.stream()); // Redis 恢复
+    assertThat(compensator.republishPending()).isEqualTo(1);
+    assertThat(stream())
+        .extracting(r -> r.getValue().get("taskId"))
+        .containsExactly(Long.toString(lost));
+  }
+
+  @Test
   void onlyTasksThatAreStillPendingAndOldEnoughAreRepublishedAfterPublishing() throws Exception {
     long doc = uploadedDoc("a.pdf", "lostmix");
     jdbc.update("DELETE FROM ingest_task");
@@ -949,6 +974,34 @@ class DocumentIntegrationTest extends ApiTestSupport {
     assertThat(limited.republishPending()).isEqualTo(1); // 剩下的一个下一轮再投
     assertThat(limited.republishPending()).isZero();
     assertThat(lost2).isPositive();
+  }
+
+  @Test
+  void aFullBatchOfUnpublishedTasksLeavesNoRoomForLostOnes() throws Exception {
+    long doc = uploadedDoc("a.pdf", "fullbatch");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    long first = insertTask("reindex", doc, "PENDING", "6 minutes", false);
+    long second = insertTask("reindex", doc, "PENDING", "5 minutes", false);
+    long lost = insertPublishedTask("reindex", doc, "PENDING", "45 minutes", "50 minutes");
+    IngestProperties two =
+        new IngestProperties(
+            ingest.stream(),
+            100,
+            ingest.compensationInterval(),
+            ingest.compensationMinAge(),
+            2,
+            ingest.republishAfter());
+    IngestCompensator limited = new IngestCompensator(tasks, publisher, two);
+
+    assertThat(limited.republishPending()).isEqualTo(2);
+    assertThat(stream())
+        .extracting(r -> r.getValue().get("taskId"))
+        .as("没投递的已经占满一轮，丢了的那个这一轮不投")
+        .containsExactlyInAnyOrder(Long.toString(first), Long.toString(second));
+
+    assertThat(limited.republishPending()).as("下一轮才轮到丢了的那个").isEqualTo(1);
+    assertThat(stream()).extracting(r -> r.getValue().get("taskId")).contains(Long.toString(lost));
   }
 
   @Test
