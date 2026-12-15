@@ -145,9 +145,11 @@ public class DocumentService {
       }
       tasks.insert(task);
     });
+    // 先读后投递：Worker 可能在毫秒内认领任务并改掉状态，投递之后再读，响应里的状态就不确定了
+    DocumentView committed = DocumentView.of(documents.selectById(id));
     publisher.publish(task.getId());
     log.info("重新入库 docId={}", id);
-    return DocumentView.of(documents.selectById(id));
+    return committed;
   }
 
   public void delete(AuthUser user, long id) {

@@ -12,9 +12,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.implmind.server.ApiTestSupport;
 import com.implmind.server.TestFiles;
+import com.implmind.server.document.dto.DocumentView;
+import com.implmind.server.document.mapper.ChunkMapper;
+import com.implmind.server.document.mapper.DocumentMapper;
 import com.implmind.server.document.mapper.IngestTaskMapper;
+import com.implmind.server.document.service.DocumentService;
 import com.implmind.server.document.service.IngestCompensator;
 import com.implmind.server.document.service.IngestPublisher;
+import com.implmind.server.document.service.UploadStorage;
+import com.implmind.server.kb.service.KbAccessService;
+import com.implmind.server.security.AuthUser;
 import com.jayway.jsonpath.JsonPath;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +46,7 @@ import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.util.FileSystemUtils;
 
 /** 文档上传、查询、重新入库、删除，以及入库任务的投递和补偿（ADR 0012）。 */
@@ -49,6 +57,11 @@ class DocumentIntegrationTest extends ApiTestSupport {
   @Autowired IngestCompensator compensator;
   @Autowired IngestPublisher publisher;
   @Autowired IngestTaskMapper tasks;
+  @Autowired DocumentMapper documentMapper;
+  @Autowired ChunkMapper chunkMapper;
+  @Autowired KbAccessService access;
+  @Autowired UploadStorage storage;
+  @Autowired PlatformTransactionManager txManager;
 
   private long rootId;
   private long mgrId;
@@ -550,6 +563,38 @@ class DocumentIntegrationTest extends ApiTestSupport {
                 "SELECT published_at IS NOT NULL FROM ingest_task WHERE action = 'reindex'",
                 Boolean.class))
         .isTrue();
+  }
+
+  @Test
+  void theReindexResponseShowsTheCommittedStateEvenWhenAWorkerPicksTheTaskUpFirst()
+      throws Exception {
+    // 真实环境里，Python 的 Worker 在毫秒内就会认领任务并把文档改成 PROCESSING，
+    // 有时比 Java 读取并返回文档还快（真实冒烟时遇到过）。响应应当是确定的：提交那一刻的状态
+    long id = uploadedDoc("a.pdf", "race");
+    setStatus(id, "READY");
+    IngestPublisher workerThatIsQuickerThanTheResponse =
+        new IngestPublisher(redis, tasks, documentMapper, ingest) {
+          @Override
+          public boolean publish(long taskId) {
+            jdbc.update("UPDATE document SET status = 'PROCESSING' WHERE id = ?", id);
+            return true;
+          }
+        };
+    DocumentService service =
+        new DocumentService(
+            documentMapper,
+            chunkMapper,
+            tasks,
+            access,
+            storage,
+            workerThatIsQuickerThanTheResponse,
+            txManager);
+
+    DocumentView view = service.reindex(new AuthUser(rootId, "root", "ROOT", null, "ADMIN"), id);
+
+    assertThat(view.status()).isEqualTo("PENDING");
+    assertThat(jdbc.queryForObject("SELECT status FROM document WHERE id = ?", String.class, id))
+        .isEqualTo("PROCESSING");
   }
 
   @Test
