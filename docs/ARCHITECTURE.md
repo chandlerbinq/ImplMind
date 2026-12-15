@@ -188,7 +188,7 @@ HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
 | GET | `/kbs/{kbId}/documents` | KB 成员 | 分页（id 倒序），含 `status`、`chunkCount`、`errorMsg` |
 | GET | `/documents/{id}` | KB 成员 | 详情。MEMBER 访问不存在的文档得 40301，ADMIN 得 40401 |
 | GET | `/documents/{id}/chunks` | KB MANAGER | 分页查看切片（按 `chunk_index`，不含向量），调试用 |
-| POST | `/documents/{id}/reindex` | KB MANAGER | 仅 `READY`、`FAILED`，否则 40902 |
+| POST | `/documents/{id}/reindex` | KB MANAGER | 仅 `READY`、`FAILED`，否则 40902。返回事务提交时的文档（`PENDING`），Worker 可能已经开始处理，响应里的状态不随之变化 |
 | DELETE | `/documents/{id}` | KB MANAGER | 仅 `READY`、`FAILED`，否则 40902；软删除，异步删 chunk，并删除磁盘上的文件 |
 
 文档视图不含存储路径和哈希：`id, kbId, fileName, fileType, fileSize, status, chunkCount, errorMsg, uploadedBy, createdAt, updatedAt`。
@@ -582,13 +582,13 @@ LIMIT :top_k;
 - **验收**：命令行投递任务后可问答；冒烟评测报告存入 `docs/eval/`
 
 ### M2 Java 业务（第 4–5 周）
-- [ ] 认证（登录、刷新、登出、锁定）、初始管理员创建
-- [ ] 用户、知识库、成员、文档接口
-- [ ] 上传校验、存储、事务后投递、补偿投递定时任务、文档状态机
-- [ ] 会话、SSE 转发与消息落库、反馈
-- [ ] 限流、权限缓存
-- [ ] Python 专用的数据库角色 `implmind_ai`（Flyway V2 脚本创建，口令由 Java 启动时按 `AI_DB_PASSWORD` 同步）：`chunk` 可读、写入、删除，`document`、`ingest_task` 只能更新状态相关的列，只读 `knowledge_base`，其余表一律无权限；Python 改用该角色连接（ADR 0003 的遗留项，细节见 `docs/adr/0014-python-database-role.md`）
-- [ ] 集成测试：越权、重复上传、SSE
+- [x] 认证（登录、刷新、登出、锁定）、初始管理员创建
+- [x] 用户、知识库、成员、文档接口
+- [x] 上传校验、存储、事务后投递、补偿投递定时任务、文档状态机
+- [x] 会话、SSE 转发与消息落库、反馈
+- [x] 限流、权限缓存
+- [x] Python 专用的数据库角色 `implmind_ai`（Flyway V2 脚本创建，口令由 Java 启动时按 `AI_DB_PASSWORD` 同步）：`chunk` 可读、写入、删除，`document`、`ingest_task` 只能更新状态相关的列，只读 `knowledge_base`，其余表一律无权限；Python 改用该角色连接（ADR 0003 的遗留项，细节见 `docs/adr/0014-python-database-role.md`）
+- [x] 集成测试：越权、重复上传、SSE
 - **验收**：通过接口文档走通全部流程；越权测试通过
 
 ### M3 前端与部署（第 6–7 周）
