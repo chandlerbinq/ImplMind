@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.implmind.server.ApiTestSupport;
+import com.implmind.server.ApplicationEndpoints;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -13,17 +14,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.web.bind.annotation.RequestMethod;
-import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import tools.jackson.databind.JsonNode;
 
 /** 接口文档（ADR 0015）：新增接口漏了文档、标签、摘要或认证声明，这里就会失败。 */
 class OpenApiDocsTest extends ApiTestSupport {
-
-  /** 只在测试里存在的接口（security/TestAdminController），不属于对外的 API。 */
-  private static final String TEST_ONLY_PREFIX = "/api/v1/_test/";
 
   private static final Set<String> PUBLIC_OPERATIONS =
       Set.of("POST /api/v1/auth/login", "POST /api/v1/auth/refresh");
@@ -43,23 +38,7 @@ class OpenApiDocsTest extends ApiTestSupport {
 
   /** 应用自己的全部接口：{@code "METHOD /path"}。 */
   private Set<String> applicationEndpoints() {
-    Set<String> endpoints = new TreeSet<>();
-    for (var entry : handlerMapping.getHandlerMethods().entrySet()) {
-      RequestMappingInfo info = entry.getKey();
-      HandlerMethod method = entry.getValue();
-      if (!method.getBeanType().getPackageName().startsWith("com.implmind.server")) {
-        continue;
-      }
-      for (String pattern : info.getPathPatternsCondition().getPatternValues()) {
-        if (pattern.startsWith(TEST_ONLY_PREFIX)) {
-          continue;
-        }
-        for (RequestMethod verb : info.getMethodsCondition().getMethods()) {
-          endpoints.add(verb.name() + " " + pattern);
-        }
-      }
-    }
-    return endpoints;
+    return ApplicationEndpoints.all(handlerMapping);
   }
 
   private List<String> documentedOperations() {
@@ -67,7 +46,7 @@ class OpenApiDocsTest extends ApiTestSupport {
     spec.path("paths")
         .properties()
         .forEach(path -> {
-          if (path.getKey().startsWith(TEST_ONLY_PREFIX)) {
+          if (path.getKey().startsWith(ApplicationEndpoints.TEST_ONLY_PREFIX)) {
             return;
           }
           path.getValue()
