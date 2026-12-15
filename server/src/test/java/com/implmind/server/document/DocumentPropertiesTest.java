@@ -5,9 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 class DocumentPropertiesTest {
 
@@ -61,5 +64,20 @@ class DocumentPropertiesTest {
     assertThat(
             new IngestProperties("s", 1, Duration.ofMillis(1), Duration.ZERO, 1, thirty).stream())
         .isEqualTo("s");
+  }
+
+  @Test
+  void ingestDefaultsAreTheDocumentedOnes() {
+    // 只给一项，其余走 @DefaultValue。运维没配置时生效的就是这些值（ADR 0012、ADR 0016 I5）
+    IngestProperties defaults =
+        new Binder(new MapConfigurationPropertySource(Map.of("implmind.ingest.stream", "s")))
+            .bind("implmind.ingest", IngestProperties.class)
+            .get();
+
+    assertThat(defaults.streamMaxLen()).isEqualTo(10_000);
+    assertThat(defaults.compensationInterval()).isEqualTo(Duration.ofMinutes(5));
+    assertThat(defaults.compensationMinAge()).isEqualTo(Duration.ofMinutes(1));
+    assertThat(defaults.compensationBatch()).isEqualTo(100);
+    assertThat(defaults.republishAfter()).isEqualTo(Duration.ofMinutes(30));
   }
 }
