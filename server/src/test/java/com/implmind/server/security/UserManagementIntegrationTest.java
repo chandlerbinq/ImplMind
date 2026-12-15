@@ -75,6 +75,22 @@ class UserManagementIntegrationTest extends ApiTestSupport {
     assertThat(update(id, Map.of("displayName", "张三 😀")).getResponse().getStatus()).isEqualTo(200);
   }
 
+  @Test
+  void anEmailWithAnUnpairedSurrogateIsRefusedWithAValidationError() throws Exception {
+    // @Email 自己会拒绝 NUL，却放行不成对的代理项；这一项只有 @CleanText 拦得住（ADR 0016 S3）。
+    // 请求体用 JSON 转义写：把落单的代理项直接放进 Java 字符串，转成 UTF-8 字节时会被换成 "?"
+    String create =
+        "{\"username\":\"sur1\",\"password\":\"a-good-password\",\"displayName\":\"x\","
+            + "\"email\":\"a\\ud800b@example.com\",\"systemRole\":\"MEMBER\"}";
+    assertError(send(post("/api/v1/users"), admin, create), 400, 40001);
+
+    long id = jdbcUserId(create(newUser("sur2")));
+    assertError(
+        send(put("/api/v1/users/" + id), admin, "{\"email\":\"a\\udc00b@example.com\"}"),
+        400,
+        40001);
+  }
+
   private long jdbcUserId(MvcResult created) throws Exception {
     assertThat(created.getResponse().getStatus()).as(body(created)).isEqualTo(200);
     return Long.parseLong(read(created, "$.data.id"));
