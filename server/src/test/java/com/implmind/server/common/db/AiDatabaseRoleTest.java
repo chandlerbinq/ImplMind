@@ -228,6 +228,31 @@ class AiDatabaseRoleTest extends ApiTestSupport {
     });
   }
 
+  private static String sqlStateOf(Throwable thrown) {
+    for (Throwable t = thrown; t != null; t = t.getCause()) {
+      if (t instanceof SQLException e) {
+        return e.getSQLState();
+      }
+    }
+    return null;
+  }
+
+  @Test
+  void aFailedPasswordSyncKeepsTheOriginalSqlState() {
+    AiRoleInitializer failing =
+        new AiRoleInitializer(
+            jdbc, txManager, new AiRoleProperties("any-password-" + System.nanoTime()));
+
+    withTheRoleMissing(() -> {
+      Throwable thrown = catchThrowable(failing::sync);
+
+      // ALTER ROLE 找不到角色是 42704（undefined_object）。重新抛出时必须保留这个码：
+      // 它是现在唯一的诊断信息，Spring 也靠它把异常翻译成具体类型
+      assertThat(sqlStateOf(thrown)).isEqualTo("42704");
+      assertThat(allMessages(thrown)).contains("SQLSTATE 42704");
+    });
+  }
+
   @Test
   void controlTheUnguardedFormWouldHaveLeakedIntoTheDatabaseLog() {
     // 对照：没有异常块的写法确实会把口令带进数据库日志。证明上面那个测试读得到日志，不是空转
