@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
@@ -83,6 +84,11 @@ public class AiChatClient {
     HttpResponse<InputStream> response;
     try {
       response = http.send(builder.build(), BodyHandlers.ofInputStream());
+    } catch (HttpConnectTimeoutException e) {
+      // 握手超时是"服务连不上"（50001）。它是 HttpTimeoutException 的子类，必须排在前面，
+      // 否则会被当成"等响应头超时"（50002 模型响应超时），看监控的人会以为是模型慢（ADR 0016 S2）
+      log.warn("连接 AI 服务超时");
+      throw new AiCallException(AiCallException.Kind.UNAVAILABLE);
     } catch (HttpTimeoutException e) {
       throw new AiCallException(AiCallException.Kind.TIMEOUT);
     } catch (IOException e) {

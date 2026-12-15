@@ -6,6 +6,7 @@ import static com.implmind.server.StubAiServer.done;
 import static com.implmind.server.StubAiServer.token;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.implmind.server.StubAiServer;
 import com.implmind.server.chat.AiProperties;
@@ -13,7 +14,10 @@ import com.implmind.server.chat.ChatProperties;
 import com.implmind.server.chat.service.AiCallException.Kind;
 import com.implmind.server.chat.service.SseEventReader.Event;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -174,6 +178,42 @@ class AiChatClientTest {
     assertThatThrownBy(() -> client().open(BODY, "t"))
         .isInstanceOfSatisfying(
             AiCallException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+  }
+
+  @Test
+  void aConnectionThatCannotBeEstablishedInTimeIsUnavailableNotAModelTimeout() throws Exception {
+    // 监听队列塞满之后，新的连接得不到响应，卡在握手：这是"服务连不上"（50001），不是"模型响应超时"（50002）
+    try (ServerSocket saturated = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      List<Socket> fillers = new ArrayList<>();
+      try {
+        boolean saturatedNow = false;
+        for (int i = 0; i < 20 && !saturatedNow; i++) {
+          Socket probe = new Socket();
+          fillers.add(probe);
+          try {
+            probe.connect(saturated.getLocalSocketAddress(), 300);
+          } catch (SocketTimeoutException e) {
+            saturatedNow = true;
+          }
+        }
+        assumeTrue(saturatedNow, "这台机器上塞不满监听队列，没法制造握手超时");
+
+        AiChatClient client =
+            new AiChatClient(
+                new AiProperties(
+                    "http://127.0.0.1:" + saturated.getLocalPort(), TOKEN, Duration.ofMillis(400)),
+                new ChatProperties(20, Duration.ofSeconds(5), Duration.ofSeconds(10)));
+        created.add(client);
+
+        assertThatThrownBy(() -> client.open(BODY, "t"))
+            .isInstanceOfSatisfying(
+                AiCallException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+      } finally {
+        for (Socket filler : fillers) {
+          filler.close();
+        }
+      }
+    }
   }
 
   @Test
