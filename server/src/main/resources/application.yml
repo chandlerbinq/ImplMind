@@ -62,6 +62,19 @@ mybatis-plus:
       logic-delete-value: "true"
       logic-not-delete-value: "false"
 
+springdoc:
+  # 接口文档（ADR 0015）。关闭时文档和界面都不注册，访问得到和任何未知路径一样的 401
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /api/docs/openapi
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /api/docs
+    # 默认按"方法名"排序，改成与代码里一致的顺序
+    operations-sorter: method
+    tags-sorter: alpha
+    persist-authorization: true
+
 management:
   endpoints:
     web:

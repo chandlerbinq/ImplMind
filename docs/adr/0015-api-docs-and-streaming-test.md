@@ -15,7 +15,7 @@ M2 的验收是"通过接口文档走通全部流程"（ARCHITECTURE 第 14 节�
 | 决定 | 原因 | 放弃的做法 |
 |---|---|---|
 | `springdoc-openapi-starter-webmvc-ui` **3.2.0** | 技术栈固定为 Spring Boot 4.1.x（`tech.md`）。springdoc 3.2.0 基于 Boot 4.1.2；最新的 3.3.0 基于 Boot 4.2.0，会把我们不打算跟的版本线拉进来 | 3.3.0；2.x（对应 Boot 3） |
-| 界面 `/api/docs`，OpenAPI JSON `/api/docs/openapi`，都在 `/api/` 前缀下 | 与 ARCHITECTURE 第 3 节一致；M3 的 nginx 只需要一条 `location /api/` | springdoc 默认的 `/swagger-ui.html`、`/v3/api-docs`（要另配 nginx 路由） |
+| 界面入口 `/api/docs`（重定向到 `/api/swagger-ui/index.html`），OpenAPI JSON `/api/docs/openapi`，都在 `/api/` 前缀下 | 与 ARCHITECTURE 第 3 节一致；M3 的 nginx 只需要一条 `location /api/` | springdoc 默认的 `/swagger-ui.html`、`/v3/api-docs`（要另配 nginx 路由） |
 | 开关 `API_DOCS_ENABLED`，默认开启；关闭时文档和界面都不注册，访问得到和任何未知路径一样的 401 | 开发和演示需要它；对公网发布时可以一键关掉，不泄露接口清单 | 只在某个 profile 下启用（要再引入 profile 管理） |
 | 开启时，文档和界面**不需要登录**；接口本身照常要求 Bearer token | 文档只描述接口，不含数据；评审者和前端开发者不登录也能看。界面右上角的 Authorize 按钮填入 `/auth/login` 返回的 `accessToken` 就可以试调所有接口 | 文档也要登录（界面无法带着 token 取 JSON，要额外配置） |
 | 每个控制器有 `@Tag`，每个接口有 `@Operation(summary)`；登录和刷新标明不需要认证；SSE 接口的 `description` 写出事件格式 | 默认生成的文档只有方法名，走不通流程；SSE 接口返回 `void`，不写就什么都看不出 | 只依赖自动生成 |
@@ -37,7 +37,7 @@ M2 的验收是"通过接口文档走通全部流程"（ARCHITECTURE 第 14 节�
 
 - `ARCHITECTURE.md` v1.4：第 3 节接口文档一行补路径和开关，第 8 节补文档是否公开，12.1 补流式测试，变更记录。
 - `.env.example`：新增 `API_DOCS_ENABLED`。
-- 新增依赖 `springdoc-openapi-starter-webmvc-ui:3.2.0`；`SecurityConfig` 在开启时放行 `/api/docs` 下的路径。
+- 新增依赖 `springdoc-openapi-starter-webmvc-ui:3.2.0`；`SecurityConfig` 在开启时放行 `/api/docs/**` 和界面的静态资源 `/api/swagger-ui/**`。
 - 所有控制器加 `@Tag`、`@Operation`。
 
 ## 已知局限

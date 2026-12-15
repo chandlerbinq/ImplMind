@@ -74,7 +74,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 安全 | Spring Security + OAuth2 Resource Server | 用 `NimbusJwtDecoder` 校验、`NimbusJwtEncoder` 签发 JWT（HS256），不引入第三方 JWT 库 |
 | 持久层 | MyBatis-Plus（M0 确认兼容 Boot 4，否则 MyBatis 官方 starter） | |
 | 数据库迁移 | Flyway | **所有表结构只由 Java 侧 Flyway 管理** |
-| 接口文档 | springdoc-openapi 3.2.x（对应 Boot 4.1.x） | 界面 `/api/docs`，JSON `/api/docs/openapi`；开关 `API_DOCS_ENABLED`，默认开启，见 `docs/adr/0015-api-docs-and-streaming-test.md` |
+| 接口文档 | springdoc-openapi 3.2.x（对应 Boot 4.1.x） | 界面入口 `/api/docs`（静态资源在 `/api/swagger-ui/`），JSON `/api/docs/openapi`；开关 `API_DOCS_ENABLED`，默认开启，见 `docs/adr/0015-api-docs-and-streaming-test.md` |
 | AI 服务 | Python 3.13 + FastAPI + Pydantic v2 + uv | |
 | Python 数据访问 | psycopg 3 + pgvector-python（不用 ORM，SQL 显式书写） | |
 | 文档解析 | PyMuPDF（PDF）、python-docx（Word）、markdown-it-py（Markdown） | |
