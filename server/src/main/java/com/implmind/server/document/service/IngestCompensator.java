@@ -42,20 +42,45 @@ public class IngestCompensator {
     }
   }
 
-  /** 重新投递还没投递成功的任务，返回成功投递的个数。 */
+  /**
+   * 重新投递两类任务，一轮合计最多 {@code compensationBatch} 个，返回成功投递的个数：
+   *
+   * <ol>
+   *   <li>还没投递成功的（{@code XADD} 没成功，或没来得及写 {@code published_at}）；
+   *   <li>已经投递、却过了 {@code republishAfter} 仍是 PENDING 的（消息在 Worker 认领之前丢了，ADR 0016 I5）。重投之后刷新投递时间。
+   * </ol>
+   */
   public int republishPending() {
-    List<IngestTask> pending =
-        tasks.findUnpublished(
-            props.compensationMinAge().toMillis() / 1000.0, props.compensationBatch());
+    int batch = props.compensationBatch();
+    List<IngestTask> unpublished =
+        tasks.findUnpublished(props.compensationMinAge().toMillis() / 1000.0, batch);
+    List<IngestTask> lost =
+        unpublished.size() >= batch
+            ? List.of()
+            : tasks.findPublishedButStillPending(
+                props.republishAfter().toMillis() / 1000.0, batch - unpublished.size());
+
     int published = 0;
-    for (IngestTask task : pending) {
+    for (IngestTask task : unpublished) {
       if (publisher.publish(task.getId())) {
         published++;
       }
     }
-    if (!pending.isEmpty()) {
-      log.info("补偿投递：待投递 {} 个，成功 {} 个", pending.size(), published);
+    int republished = 0;
+    for (IngestTask task : lost) {
+      if (publisher.publish(task.getId())) {
+        tasks.refreshPublishedAt(task.getId());
+        republished++;
+      }
     }
-    return published;
+    if (!unpublished.isEmpty() || !lost.isEmpty()) {
+      log.info(
+          "补偿投递：未投递 {} 个，成功 {} 个；已投递但长时间仍是 PENDING {} 个，成功 {} 个",
+          unpublished.size(),
+          published,
+          lost.size(),
+          republished);
+    }
+    return published + republished;
   }
 }

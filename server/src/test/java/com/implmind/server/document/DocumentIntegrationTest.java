@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -834,6 +835,155 @@ class DocumentIntegrationTest extends ApiTestSupport {
     assertThat(stream()).hasSize(3);
   }
 
+  // ------------------------------------------------------------------ 投递之后消息丢了（ADR 0016 I5）
+
+  /** 已经投递（published_at 是过去的某个时间）、仍是 PENDING 的任务。 */
+  private long insertPublishedTask(
+      String action, long docId, String status, String publishedAgo, String createdAgo) {
+    return jdbc.queryForObject(
+        "INSERT INTO ingest_task (doc_id, kb_id, action, status, created_at, published_at) "
+            + "VALUES (?, ?, ?, ?, now() - ?::interval, now() - ?::interval) RETURNING id",
+        Long.class,
+        docId,
+        kb,
+        action,
+        status,
+        createdAgo,
+        publishedAgo);
+  }
+
+  @Test
+  void aTaskWhoseMessageWasLostAfterPublishingIsRepublishedAndNotAgainRightAfter()
+      throws Exception {
+    long doc = uploadedDoc("a.pdf", "lost");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    long lost = insertPublishedTask("reindex", doc, "PENDING", "31 minutes", "40 minutes");
+
+    assertThat(compensator.republishPending()).isEqualTo(1);
+
+    assertThat(stream())
+        .extracting(r -> r.getValue().get("taskId"))
+        .containsExactly(Long.toString(lost));
+    // 投递时间被刷新：不会每一轮补偿都再投一次
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT published_at > now() - interval '1 minute' FROM ingest_task WHERE id = ?",
+                Boolean.class,
+                lost))
+        .isTrue();
+    assertThat(compensator.republishPending()).isZero();
+    assertThat(stream()).hasSize(1);
+  }
+
+  @Test
+  void onlyTasksThatAreStillPendingAndOldEnoughAreRepublishedAfterPublishing() throws Exception {
+    long doc = uploadedDoc("a.pdf", "lostmix");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    long lost = insertPublishedTask("reindex", doc, "PENDING", "45 minutes", "50 minutes");
+    long recentlyPublished =
+        insertPublishedTask("reindex", doc, "PENDING", "5 minutes", "50 minutes");
+    long claimed = insertPublishedTask("reindex", doc, "PROCESSING", "45 minutes", "50 minutes");
+    long done = insertPublishedTask("reindex", doc, "SUCCEEDED", "45 minutes", "50 minutes");
+    long failed = insertPublishedTask("reindex", doc, "FAILED", "45 minutes", "50 minutes");
+
+    assertThat(compensator.republishPending()).isEqualTo(1);
+
+    assertThat(stream())
+        .extracting(r -> r.getValue().get("taskId"))
+        .containsExactly(Long.toString(lost));
+    assertThat(List.of(recentlyPublished, claimed, done, failed)).doesNotContain(lost);
+    // 没被重投的，投递时间原样保留
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT published_at < now() - interval '4 minutes' FROM ingest_task WHERE id = ?",
+                Boolean.class,
+                recentlyPublished))
+        .isTrue();
+  }
+
+  @Test
+  void theWaitBeforeRepublishingComesFromTheConfiguration() throws Exception {
+    long doc = uploadedDoc("a.pdf", "waitconfig");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    insertPublishedTask("reindex", doc, "PENDING", "10 minutes", "20 minutes");
+    IngestProperties impatient =
+        new IngestProperties(
+            ingest.stream(),
+            100,
+            ingest.compensationInterval(),
+            ingest.compensationMinAge(),
+            100,
+            Duration.ofMinutes(5));
+
+    assertThat(compensator.republishPending()).as("默认 30 分钟").isZero();
+    assertThat(new IngestCompensator(tasks, publisher, impatient).republishPending())
+        .as("5 分钟")
+        .isEqualTo(1);
+  }
+
+  @Test
+  void unpublishedTasksComeFirstAndBothKindsShareTheBatch() throws Exception {
+    long doc = uploadedDoc("a.pdf", "sharedbatch");
+    jdbc.update("DELETE FROM ingest_task");
+    redis.delete(ingest.stream());
+    long unpublished = insertTask("reindex", doc, "PENDING", "5 minutes", false);
+    long lost1 = insertPublishedTask("reindex", doc, "PENDING", "45 minutes", "50 minutes");
+    long lost2 = insertPublishedTask("reindex", doc, "PENDING", "46 minutes", "50 minutes");
+    IngestProperties two =
+        new IngestProperties(
+            ingest.stream(),
+            100,
+            ingest.compensationInterval(),
+            ingest.compensationMinAge(),
+            2,
+            ingest.republishAfter());
+    IngestCompensator limited = new IngestCompensator(tasks, publisher, two);
+
+    assertThat(limited.republishPending()).isEqualTo(2); // 一个没投递的 + 一个丢了的，合计不超过 2
+    assertThat(stream())
+        .extracting(r -> r.getValue().get("taskId"))
+        .containsExactlyInAnyOrder(Long.toString(unpublished), Long.toString(lost1));
+    assertThat(limited.republishPending()).isEqualTo(1); // 剩下的一个下一轮再投
+    assertThat(limited.republishPending()).isZero();
+    assertThat(lost2).isPositive();
+  }
+
+  @Test
+  void lostTasksAreFoundOldestFirstUpToTheLimit() throws Exception {
+    long doc = uploadedDoc("a.pdf", "lostorder");
+    jdbc.update("DELETE FROM ingest_task");
+    long a = insertPublishedTask("reindex", doc, "PENDING", "40 minutes", "50 minutes");
+    long b = insertPublishedTask("reindex", doc, "PENDING", "50 minutes", "60 minutes");
+    long c = insertPublishedTask("reindex", doc, "PENDING", "20 minutes", "60 minutes");
+
+    assertThat(tasks.findPublishedButStillPending(1800, 2))
+        .extracting(t -> t.getId())
+        .containsExactly(a, b);
+    assertThat(tasks.findPublishedButStillPending(1800, 10))
+        .extracting(t -> t.getId())
+        .containsExactly(a, b);
+    assertThat(tasks.findPublishedButStillPending(600, 10))
+        .extracting(t -> t.getId())
+        .containsExactly(a, b, c);
+    assertThat(tasks.findPublishedButStillPending(3000, 10))
+        .extracting(t -> t.getId())
+        .containsExactly(b);
+  }
+
+  @Test
+  void refreshingThePublishTimeOnlyTouchesPendingTasks() throws Exception {
+    long doc = uploadedDoc("a.pdf", "refreshonly");
+    jdbc.update("DELETE FROM ingest_task");
+    long pending = insertPublishedTask("reindex", doc, "PENDING", "45 minutes", "50 minutes");
+    long claimed = insertPublishedTask("reindex", doc, "PROCESSING", "45 minutes", "50 minutes");
+
+    assertThat(tasks.refreshPublishedAt(pending)).isEqualTo(1);
+    assertThat(tasks.refreshPublishedAt(claimed)).isZero();
+  }
+
   @Test
   void unpublishedTasksAreFoundOldestFirstUpToTheBatchSize() throws Exception {
     long doc = uploadedDoc("a.pdf", "batch");
@@ -871,7 +1021,12 @@ class DocumentIntegrationTest extends ApiTestSupport {
     }
     IngestProperties small =
         new IngestProperties(
-            ingest.stream(), 100, ingest.compensationInterval(), ingest.compensationMinAge(), 2);
+            ingest.stream(),
+            100,
+            ingest.compensationInterval(),
+            ingest.compensationMinAge(),
+            2,
+            ingest.republishAfter());
     IngestCompensator limited = new IngestCompensator(tasks, publisher, small);
 
     assertThat(limited.republishPending()).isEqualTo(2);

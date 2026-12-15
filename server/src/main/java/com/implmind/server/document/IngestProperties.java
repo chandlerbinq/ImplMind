@@ -11,7 +11,8 @@ public record IngestProperties(
     @DefaultValue("10000") long streamMaxLen,
     @DefaultValue("5m") Duration compensationInterval,
     @DefaultValue("1m") Duration compensationMinAge,
-    @DefaultValue("100") int compensationBatch) {
+    @DefaultValue("100") int compensationBatch,
+    @DefaultValue("30m") Duration republishAfter) {
 
   public IngestProperties {
     if (stream == null || stream.isBlank()) {
@@ -23,6 +24,9 @@ public record IngestProperties(
         || compensationInterval.isZero()
         || compensationMinAge.isNegative()) {
       throw new IllegalArgumentException("Stream 长度、补偿间隔和批量大小必须为正");
+    }
+    if (republishAfter.isNegative() || republishAfter.isZero()) {
+      throw new IllegalArgumentException("重投已投递任务的等待时间必须为正");
     }
   }
 }

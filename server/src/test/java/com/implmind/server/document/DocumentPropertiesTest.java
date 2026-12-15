@@ -36,20 +36,30 @@ class DocumentPropertiesTest {
   void ingestSettingsMustBeUsable() {
     Duration five = Duration.ofMinutes(5);
     Duration one = Duration.ofMinutes(1);
+    Duration thirty = Duration.ofMinutes(30);
     for (String stream : new String[] {null, "", "  "}) {
-      assertThatThrownBy(() -> new IngestProperties(stream, 10, five, one, 100))
+      assertThatThrownBy(() -> new IngestProperties(stream, 10, five, one, 100, thirty))
           .isInstanceOf(IllegalArgumentException.class);
     }
-    assertThatThrownBy(() -> new IngestProperties("s", 0, five, one, 100))
+    assertThatThrownBy(() -> new IngestProperties("s", 0, five, one, 100, thirty))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new IngestProperties("s", 10, five, one, 0))
+    assertThatThrownBy(() -> new IngestProperties("s", 10, five, one, 0, thirty))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new IngestProperties("s", 10, Duration.ZERO, one, 100))
+    assertThatThrownBy(() -> new IngestProperties("s", 10, Duration.ZERO, one, 100, thirty))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new IngestProperties("s", 10, five, Duration.ofSeconds(-1), 100))
+    assertThatThrownBy(
+            () -> new IngestProperties("s", 10, five, Duration.ofSeconds(-1), 100, thirty))
         .isInstanceOf(IllegalArgumentException.class);
+    for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1)}) {
+      assertThatThrownBy(() -> new IngestProperties("s", 10, five, one, 100, bad))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("重投");
+    }
+    assertThat(new IngestProperties("s", 10, five, one, 100, Duration.ofMillis(1)).republishAfter())
+        .isEqualTo(Duration.ofMillis(1));
     // 补偿的最小等待时间可以为 0（测试里用），其余边界值合法
-    assertThat(new IngestProperties("s", 1, Duration.ofMillis(1), Duration.ZERO, 1).stream())
+    assertThat(
+            new IngestProperties("s", 1, Duration.ofMillis(1), Duration.ZERO, 1, thirty).stream())
         .isEqualTo("s");
   }
 }

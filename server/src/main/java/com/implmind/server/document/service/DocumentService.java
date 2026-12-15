@@ -134,9 +134,9 @@ public class DocumentService {
   }
 
   public DocumentView reindex(AuthUser user, long id) {
-    loadAuthorized(user, id, true);
+    Document doc = loadAuthorized(user, id, true);
     IngestTask task = new IngestTask();
-    task.setKbId(loadKb(id));
+    task.setKbId(doc.getKbId()); // 权限检查已经取到了文档，不要再按 id 查一次：两次之间文档可能被删
     task.setDocId(id);
     task.setAction("reindex");
     tx.executeWithoutResult(status -> {
@@ -146,10 +146,14 @@ public class DocumentService {
       tasks.insert(task);
     });
     // 先读后投递：Worker 可能在毫秒内认领任务并改掉状态，投递之后再读，响应里的状态就不确定了
-    DocumentView committed = DocumentView.of(documents.selectById(id));
+    Document committed = documents.selectById(id);
     publisher.publish(task.getId());
     log.info("重新入库 docId={}", id);
-    return committed;
+    if (committed == null) {
+      // 事务提交之后、读取之前，文档刚好被别人删除。任务已经投递，Worker 会发现"文档已被删除"并跳过
+      throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
+    }
+    return DocumentView.of(committed);
   }
 
   public void delete(AuthUser user, long id) {
@@ -184,10 +188,6 @@ public class DocumentService {
       access.requireMember(user, doc.getKbId());
     }
     return doc;
-  }
-
-  private long loadKb(long docId) {
-    return documents.selectById(docId).getKbId();
   }
 
   /** 条件更新没有命中：文档还在就是状态不对（40902），否则是刚好被别人删了（40401）。 */
