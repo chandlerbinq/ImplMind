@@ -93,6 +93,23 @@ class KbIntegrationTest extends ApiTestSupport {
     return send(put("/api/v1/kbs/" + id), token, body);
   }
 
+  @Test
+  void textFieldsWithNulAreRefusedWithAValidationErrorNotAServerError() throws Exception {
+    // PostgreSQL 的 text 里不能有 NUL（ADR 0016 S3）
+    for (String field : new String[] {"name", "description", "customerName"}) {
+      Map<String, Object> body = new java.util.HashMap<>(Map.of("name", "ok"));
+      body.put(field, "a\u0000b");
+      assertError(createKbVia(admin, body), 400, 40001);
+    }
+    long id = Long.parseLong(read(createKbVia(admin, Map.of("name", "正常")), "$.data.id"));
+    for (String field : new String[] {"name", "description", "customerName"}) {
+      assertError(updateKb(admin, id, Map.of(field, "a\u0000b")), 400, 40001);
+    }
+    // 多行的说明是正常的
+    assertThat(updateKb(admin, id, Map.of("description", "第一行\n第二行")).getResponse().getStatus())
+        .isEqualTo(200);
+  }
+
   private MvcResult createKbVia(String token, Map<String, Object> body) throws Exception {
     return send(post("/api/v1/kbs"), token, body);
   }

@@ -209,6 +209,23 @@ class AuthIntegrationTest {
   }
 
   @Test
+  void aUsernameWithNulIsAnOrdinaryFailedLoginNotAServerError() throws Exception {
+    createUser("alice", "correct-horse", "MEMBER", true);
+
+    // PostgreSQL 的文本里不能有 NUL，直接拿去查会得到 22021 然后 500（ADR 0016 S3）。
+    // login() 用字符串拼 JSON，这里要写成 JSON 的转义 \\u0000，而不是一个真正的 NUL 字符
+    String usernameWithNul = "ali\\u0000ce";
+    for (int i = 0; i < 5; i++) {
+      assertError(login(usernameWithNul, "whatever-" + i), 401, 40103);
+    }
+
+    // 和不存在的用户名一样计数：第 6 次被锁定
+    assertError(login(usernameWithNul, "whatever"), 429, 42900);
+    // 别的用户不受影响
+    assertThat(login("alice", "correct-horse").getResponse().getStatus()).isEqualTo(200);
+  }
+
+  @Test
   void aNonexistentUsernameIsLockedTooSoLockingDoesNotRevealWhichAccountsExist() throws Exception {
     for (int i = 0; i < 5; i++) {
       assertError(login("ghost", "whatever-" + i), 401, 40103);

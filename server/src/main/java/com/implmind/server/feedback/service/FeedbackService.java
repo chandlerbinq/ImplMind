@@ -2,9 +2,9 @@ package com.implmind.server.feedback.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.implmind.server.chat.entity.Message;
-import com.implmind.server.chat.service.ChatText;
 import com.implmind.server.common.exception.BusinessException;
 import com.implmind.server.common.exception.ErrorCode;
+import com.implmind.server.common.text.TextChecks;
 import com.implmind.server.feedback.dto.FeedbackRequest;
 import com.implmind.server.feedback.dto.FeedbackView;
 import com.implmind.server.feedback.entity.Feedback;
@@ -38,7 +38,7 @@ public class FeedbackService {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED, "rating 只能是 1 或 -1");
     }
     String comment = request.comment() == null ? null : request.comment().strip();
-    if (comment != null && ChatText.hasIllegalChars(comment)) {
+    if (comment != null && TextChecks.hasIllegalChars(comment)) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED, "评论含有非法字符");
     }
     if (comment != null && comment.isEmpty()) {

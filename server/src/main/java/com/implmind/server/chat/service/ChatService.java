@@ -9,6 +9,7 @@ import com.implmind.server.chat.mapper.MessageMapper;
 import com.implmind.server.chat.service.SseEventReader.Event;
 import com.implmind.server.common.exception.BusinessException;
 import com.implmind.server.common.exception.ErrorCode;
+import com.implmind.server.common.text.TextChecks;
 import com.implmind.server.common.trace.TraceContext;
 import com.implmind.server.kb.KbRole;
 import com.implmind.server.kb.service.KbAccessService;
@@ -89,7 +90,7 @@ public class ChatService {
     String query = rawQuery == null ? "" : rawQuery.strip();
     if (query.isEmpty()
         || query.codePointCount(0, query.length()) > MAX_QUERY_CHARS
-        || ChatText.hasIllegalChars(query)) {
+        || TextChecks.hasIllegalChars(query)) {
       throw new BusinessException(
           ErrorCode.VALIDATION_FAILED, "query 不能为空，最多 2000 个字符，且不能含有 NUL 等非法字符");
     }
@@ -392,7 +393,7 @@ public class ChatService {
       Message message = new Message();
       message.setConversationId(session.conversationId);
       message.setRole(Message.ROLE_ASSISTANT);
-      message.setContent(ChatText.stripNul(answer.toString()));
+      message.setContent(TextChecks.stripNul(answer.toString()));
       message.setStatus(status);
       message.setCitations(citationItems);
       message.setPromptTokens(promptTokens);

@@ -2,6 +2,7 @@ package com.implmind.server.security.service;
 
 import com.implmind.server.common.exception.BusinessException;
 import com.implmind.server.common.exception.ErrorCode;
+import com.implmind.server.common.text.TextChecks;
 import com.implmind.server.security.PasswordPolicy;
 import com.implmind.server.security.dto.TokenResponse;
 import com.implmind.server.user.entity.SysUser;
@@ -50,7 +51,8 @@ public class AuthService {
           ErrorCode.TOO_MANY_REQUESTS,
           "登录失败次数过多，请 " + limiter.lockDuration().toMinutes() + " 分钟后再试");
     }
-    SysUser user = users.findByUsername(username);
+    // 含 NUL 的用户名不可能存在，数据库也查不了它（22021 会变成 500）：当作账号不存在，仍然计数、仍然比对一次
+    SysUser user = TextChecks.hasIllegalChars(username) ? null : users.findByUsername(username);
     if (!authenticates(user, password)) {
       limiter.recordFailure(username);
       // 账号不存在、密码错误、账号被禁用：同一个错误，不暴露账号状态

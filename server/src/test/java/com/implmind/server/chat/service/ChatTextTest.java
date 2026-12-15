@@ -62,37 +62,4 @@ class ChatTextTest {
   void leadingWhitespaceDoesNotCountOrProduceASpace() {
     assertThat(ChatText.singleLine("     ab", 2)).isEqualTo("ab");
   }
-
-  // ---------------------------------------------------------------- hasIllegalChars
-
-  @Test
-  void ordinaryTextIsLegal() {
-    assertThat(ChatText.hasIllegalChars("")).isFalse();
-    assertThat(ChatText.hasIllegalChars("如何安装 ERP？\n第二行\t制表符")).isFalse();
-    assertThat(ChatText.hasIllegalChars("成对的 😀 emoji")).isFalse();
-  }
-
-  @Test
-  void nulIsIllegal() {
-    assertThat(ChatText.hasIllegalChars("a\u0000b")).isTrue();
-    assertThat(ChatText.hasIllegalChars("\u0000")).isTrue();
-  }
-
-  @Test
-  void unpairedSurrogatesAreIllegal() {
-    assertThat(ChatText.hasIllegalChars("a\ud800")).isTrue(); // 末尾的高位代理项
-    assertThat(ChatText.hasIllegalChars("a\ud800b")).isTrue(); // 高位后面不是低位
-    assertThat(ChatText.hasIllegalChars("a\udc00b")).isTrue(); // 单独的低位
-    assertThat(ChatText.hasIllegalChars("\udc00\ud800")).isTrue(); // 顺序反了
-    assertThat(ChatText.hasIllegalChars("\ud800\ud800\udc00")).isTrue(); // 前一个高位落单
-  }
-
-  // ---------------------------------------------------------------- stripNul
-
-  @Test
-  void stripNulRemovesOnlyNul() {
-    assertThat(ChatText.stripNul("a\u0000b\u0000")).isEqualTo("ab");
-    assertThat(ChatText.stripNul("正常文本\n")).isEqualTo("正常文本\n");
-    assertThat(ChatText.stripNul("")).isEmpty();
-  }
 }

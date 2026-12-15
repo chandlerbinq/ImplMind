@@ -1,6 +1,6 @@
 package com.implmind.server.chat.service;
 
-/** 会话标题、提问、回答的文本处理。用户提交的文本不可信：写进 PostgreSQL 之前要去掉它不能存的字符。 */
+/** 会话标题的文本处理。用户提交的文本不可信：写进 PostgreSQL 之前要去掉它不能存的字符（检查见 TextChecks）。 */
 public final class ChatText {
 
   /** 第一次提问生成标题时保留的字数（ARCHITECTURE.md 7.3）。 */
@@ -44,29 +44,5 @@ public final class ChatText {
       }
     }
     return out.isEmpty() ? null : out.toString();
-  }
-
-  /** 提问里有 PostgreSQL 的文本类型存不了的 NUL，或者不成对的代理项（编码成 UTF-8 时会出错）。 */
-  public static boolean hasIllegalChars(String text) {
-    for (int i = 0; i < text.length(); i++) {
-      char c = text.charAt(i);
-      if (c == '\u0000') {
-        return true;
-      }
-      if (Character.isHighSurrogate(c)) {
-        if (i + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(i + 1))) {
-          return true;
-        }
-        i++;
-      } else if (Character.isLowSurrogate(c)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** 去掉 NUL（模型输出里理论上不会有，但 PostgreSQL 遇到它会整条写入失败）。 */
-  public static String stripNul(String text) {
-    return text.indexOf('\u0000') < 0 ? text : text.replace("\u0000", "");
   }
 }

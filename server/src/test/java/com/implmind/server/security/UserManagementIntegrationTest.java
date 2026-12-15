@@ -57,6 +57,29 @@ class UserManagementIntegrationTest extends ApiTestSupport {
     return m;
   }
 
+  @Test
+  void textFieldsWithNulAreRefusedWithAValidationErrorNotAServerError() throws Exception {
+    // PostgreSQL 的 text 里不能有 NUL（ADR 0016 S3）
+    Map<String, Object> badName = newUser("nul1");
+    badName.put("displayName", "A\u0000B");
+    assertError(create(badName), 400, 40001);
+
+    Map<String, Object> badEmail = newUser("nul2");
+    badEmail.put("email", "a\u0000b@example.com");
+    assertError(create(badEmail), 400, 40001);
+
+    long id = jdbcUserId(create(newUser("nul3")));
+    assertError(update(id, Map.of("displayName", "A\u0000B")), 400, 40001);
+    assertError(update(id, Map.of("email", "a\u0000b@example.com")), 400, 40001);
+    // 正常的多行、带 emoji 的显示名没问题
+    assertThat(update(id, Map.of("displayName", "张三 😀")).getResponse().getStatus()).isEqualTo(200);
+  }
+
+  private long jdbcUserId(MvcResult created) throws Exception {
+    assertThat(created.getResponse().getStatus()).as(body(created)).isEqualTo(200);
+    return Long.parseLong(read(created, "$.data.id"));
+  }
+
   private MvcResult update(long id, Map<String, Object> body) throws Exception {
     return send(put("/api/v1/users/" + id), admin, body);
   }
