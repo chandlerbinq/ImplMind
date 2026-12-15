@@ -2,6 +2,7 @@ package com.implmind.server.common.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.implmind.server.ApiTestSupport;
 import java.sql.Connection;
@@ -19,6 +20,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Python 专用数据库角色的权限矩阵（docs/adr/0014）：用真实的 PostgreSQL，以 {@code implmind_ai} 登录，逐项验证 "Python
@@ -37,6 +39,7 @@ class AiDatabaseRoleTest extends ApiTestSupport {
   @Autowired AiRoleInitializer initializer;
   @Autowired DataSource dataSource;
   @Autowired PlatformTransactionManager txManager;
+  @Autowired PostgreSQLContainer postgres;
 
   private long kb;
   private long document;
@@ -188,6 +191,66 @@ class AiDatabaseRoleTest extends ApiTestSupport {
         ownerString("SELECT coalesce(current_setting('implmind.ai_role_password', true), '')");
 
     assertThat(leftover).isEmpty();
+  }
+
+  // ------------------------------------------------------------------ 失败时不泄露口令（ADR 0016 I1）
+
+  private static String allMessages(Throwable thrown) {
+    StringBuilder all = new StringBuilder();
+    for (Throwable t = thrown; t != null; t = t.getCause()) {
+      all.append(t.getMessage()).append('\n');
+    }
+    return all.toString();
+  }
+
+  /** 让"同步口令"必然失败：把角色改名，使 ALTER ROLE implmind_ai 找不到它。用完恢复。 */
+  private void withTheRoleMissing(Runnable body) {
+    jdbc.execute("ALTER ROLE implmind_ai RENAME TO implmind_ai_renamed");
+    try {
+      body.run();
+    } finally {
+      jdbc.execute("ALTER ROLE implmind_ai_renamed RENAME TO implmind_ai");
+    }
+  }
+
+  @Test
+  void aFailedPasswordSyncRevealsThePasswordNeitherInTheExceptionNorInTheDatabaseLog() {
+    String secret = "must-never-be-logged-" + System.nanoTime();
+    AiRoleInitializer failing =
+        new AiRoleInitializer(jdbc, txManager, new AiRoleProperties(secret));
+
+    withTheRoleMissing(() -> {
+      Throwable thrown = catchThrowable(failing::sync);
+
+      assertThat(thrown).as("同步应当失败").isNotNull();
+      assertThat(allMessages(thrown)).doesNotContain(secret).contains("SQLSTATE");
+      assertThat(postgres.getLogs()).as("数据库服务端的日志").doesNotContain(secret);
+    });
+  }
+
+  @Test
+  void controlTheUnguardedFormWouldHaveLeakedIntoTheDatabaseLog() {
+    // 对照：没有异常块的写法确实会把口令带进数据库日志。证明上面那个测试读得到日志，不是空转
+    String secret = "would-have-leaked-" + System.nanoTime();
+
+    withTheRoleMissing(() -> {
+      Throwable thrown =
+          catchThrowable(() ->
+              jdbc.queryForObject(
+                  "SELECT set_config('implmind.ai_role_password', ?, false)",
+                  String.class,
+                  secret));
+      assertThat(thrown).isNull();
+      Throwable failed =
+          catchThrowable(() ->
+              jdbc.execute(
+                  "DO $$ BEGIN EXECUTE format('ALTER ROLE implmind_ai LOGIN PASSWORD %L',"
+                      + " current_setting('implmind.ai_role_password')); END $$"));
+      assertThat(failed).isNotNull();
+    });
+
+    assertThat(postgres.getLogs()).contains("would-have-leaked-");
+    jdbc.queryForObject("SELECT set_config('implmind.ai_role_password', '', false)", String.class);
   }
 
   // ------------------------------------------------------------------ 允许的操作：Python 实际执行的 SQL

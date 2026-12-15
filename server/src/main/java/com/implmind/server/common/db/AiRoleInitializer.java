@@ -46,10 +46,17 @@ public class AiRoleInitializer implements ApplicationRunner {
           "SELECT set_config('implmind.ai_role_password', ?, true)",
           String.class,
           props.password());
+      // 动态语句一旦报错，PostgreSQL 会在 CONTEXT 里原样打印整条语句（口令就在里面，Java 的异常和
+      // 数据库日志都会带上）。所以捕获后只用 SQLSTATE 重新抛出，不带语句文本（ADR 0016 I1）
       jdbc.execute(
           "DO $$ BEGIN EXECUTE format('ALTER ROLE "
               + AiRoleProperties.ROLE
-              + " LOGIN PASSWORD %L', current_setting('implmind.ai_role_password')); END $$");
+              + " LOGIN PASSWORD %L', current_setting('implmind.ai_role_password'));"
+              + " EXCEPTION WHEN OTHERS THEN"
+              + " RAISE EXCEPTION '同步角色 "
+              + AiRoleProperties.ROLE
+              + " 的口令失败（SQLSTATE %）', SQLSTATE USING ERRCODE = SQLSTATE;"
+              + " END $$");
     });
     log.info("已同步 Python 数据库角色 {} 的口令", AiRoleProperties.ROLE);
   }
