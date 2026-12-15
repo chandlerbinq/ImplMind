@@ -29,6 +29,12 @@
       <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
     <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <!-- 3.2.x 对应 Spring Boot 4.1.x；3.3.0 起基于 4.2（ADR 0015） -->
+      <version>3.2.0</version>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
@@ -45,6 +51,15 @@
       <groupId>com.baomidou</groupId>
       <artifactId>mybatis-plus-jsqlparser</artifactId>
       <version>${mybatis-plus.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <dependency>
+      <!-- 只用它带来的 Nimbus JWT 编解码和 Bearer token 过滤器；认证的业务逻辑自己写，见 ADR 0009 -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -72,6 +87,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security-test</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -105,6 +125,11 @@
           <environmentVariables>
             <POSTGRES_PASSWORD>test-only</POSTGRES_PASSWORD>
             <REDIS_PASSWORD>test-only</REDIS_PASSWORD>
+            <JWT_SECRET>test-only-jwt-secret-0123456789abcdef-test-only</JWT_SECRET>
+            <ADMIN_PASSWORD>test-only-admin-pw</ADMIN_PASSWORD>
+            <INTERNAL_TOKEN>test-only-internal-token-0123456789</INTERNAL_TOKEN>
+            <AI_DB_PASSWORD>test-only-ai-db-password-0123456789</AI_DB_PASSWORD>
+            <UPLOAD_DIR>${project.build.directory}/test-uploads</UPLOAD_DIR>
           </environmentVariables>
         </configuration>
       </plugin>

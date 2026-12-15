@@ -61,21 +61,58 @@ async def test_queries_are_parameterized(pool) -> None:
     assert exists[0] == "chunk"
 
 
-def test_conninfo_requires_password() -> None:
+def test_conninfo_requires_the_service_password_by_default() -> None:
     settings = Settings(internal_token=TEST_TOKEN, _env_file=None)  # type: ignore[call-arg]
-    with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
+    with pytest.raises(RuntimeError, match="AI_DB_PASSWORD"):
         build_conninfo(settings)
 
 
-def test_conninfo_escapes_special_characters_in_password() -> None:
-    settings = Settings(  # type: ignore[call-arg]
-        internal_token=TEST_TOKEN, postgres_password="p@ss w'o\\rd=1", _env_file=None
+def test_the_owner_connection_must_be_asked_for_and_needs_its_own_password() -> None:
+    # 只配了属主口令：服务连接仍然缺 AI_DB_PASSWORD，不会悄悄退回去用属主账号
+    only_owner = Settings(  # type: ignore[call-arg]
+        internal_token=TEST_TOKEN, postgres_password="owner-pw", _env_file=None
     )
+    with pytest.raises(RuntimeError, match="AI_DB_PASSWORD"):
+        build_conninfo(only_owner)
+    assert "owner-pw" in build_conninfo(only_owner, owner=True)
+
+    only_service = Settings(  # type: ignore[call-arg]
+        internal_token=TEST_TOKEN, ai_db_password="service-pw", _env_file=None
+    )
+    with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
+        build_conninfo(only_service, owner=True)
+
+
+def test_the_service_and_the_owner_connect_as_different_users() -> None:
     from psycopg.conninfo import conninfo_to_dict
 
-    parsed = conninfo_to_dict(build_conninfo(settings))
-    assert parsed["password"] == "p@ss w'o\\rd=1"  # 往返后与原值一致，没有被截断或误解析
-    assert parsed["application_name"] == APPLICATION_NAME
+    settings = Settings(  # type: ignore[call-arg]
+        internal_token=TEST_TOKEN,
+        postgres_user="owner_user",
+        postgres_password="owner-pw",
+        ai_db_password="service-pw",
+        _env_file=None,
+    )
+
+    service = conninfo_to_dict(build_conninfo(settings))
+    owner = conninfo_to_dict(build_conninfo(settings, owner=True))
+
+    assert (service["user"], service["password"]) == ("implmind_ai", "service-pw")
+    assert (owner["user"], owner["password"]) == ("owner_user", "owner-pw")
+
+
+def test_conninfo_escapes_special_characters_in_password() -> None:
+    from psycopg.conninfo import conninfo_to_dict
+
+    awkward = "p@ss w'o\\rd=1"
+    settings = Settings(  # type: ignore[call-arg]
+        internal_token=TEST_TOKEN, ai_db_password=awkward, postgres_password=awkward, _env_file=None
+    )
+
+    for owner in (False, True):
+        parsed = conninfo_to_dict(build_conninfo(settings, owner=owner))
+        assert parsed["password"] == awkward  # 往返后与原值一致，没有被截断或误解析
+        assert parsed["application_name"] == APPLICATION_NAME
 
 
 async def test_create_pool_fails_fast_when_database_unreachable(pg_settings: Settings) -> None:

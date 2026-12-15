@@ -9,6 +9,11 @@ spring:
     username: ${POSTGRES_USER:implmind}
     # 密码没有默认值：缺失时启动失败，而不是带着空密码运行
     password: ${POSTGRES_PASSWORD}
+  servlet:
+    multipart:
+      # 上传大小要三处一致（ARCHITECTURE.md 7.1）：Nginx、这里、业务校验 UPLOAD_MAX_SIZE_MB
+      max-file-size: 50MB
+      max-request-size: 51MB
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -17,6 +22,34 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+
+implmind:
+  security:
+    # 没有默认值：缺失、过短或还是示例值时启动失败（ADR 0009）
+    jwt-secret: ${JWT_SECRET}
+    access-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:30}
+    refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:7}
+    # 初始管理员，仅在用户表为空时使用
+    admin-username: ${ADMIN_USERNAME:admin}
+    admin-password: ${ADMIN_PASSWORD:}
+  upload:
+    dir: ${UPLOAD_DIR:/data/appdata/implmind/uploads}
+    max-size-mb: ${UPLOAD_MAX_SIZE_MB:50}
+  ingest:
+    stream: ${INGEST_STREAM:implmind:ingest}
+  ai:
+    base-url: ${AI_BASE_URL:http://localhost:8000}
+    # 没有默认值：缺失或过短时启动失败（与 Python 一致）
+    internal-token: ${INTERNAL_TOKEN}
+  ai-role:
+    # Python 专用数据库角色的口令（ADR 0014）。没有默认值：缺失或过短时启动失败
+    password: ${AI_DB_PASSWORD}
+  chat:
+    # 每用户任意 60 秒内最多提问次数（滑动窗口，ADR 0013）
+    rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}
+    # 外层超时：Python 对大模型另有自己的 LLM_* 限制，这里把向量化和检索的时间也算进去
+    first-token-timeout: ${CHAT_FIRST_TOKEN_TIMEOUT_SECONDS:15}s
+    total-timeout: ${CHAT_TOTAL_TIMEOUT_SECONDS:60}s
 
 mybatis-plus:
   global-config:
@@ -28,6 +61,19 @@ mybatis-plus:
       logic-delete-field: deleted
       logic-delete-value: "true"
       logic-not-delete-value: "false"
+
+springdoc:
+  # 接口文档（ADR 0015）。关闭时文档和界面都不注册，访问得到和任何未知路径一样的 401
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /api/docs/openapi
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /api/docs
+    # 默认按"方法名"排序，改成与代码里一致的顺序
+    operations-sorter: method
+    tags-sorter: alpha
+    persist-authorization: true
 
 management:
   endpoints:

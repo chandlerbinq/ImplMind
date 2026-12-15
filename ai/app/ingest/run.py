@@ -29,7 +29,7 @@ EXIT_CONFIG_ERROR = 2
 def missing_settings(settings: Settings) -> list[str]:
     """Worker 运行必需、但没有默认值的配置。只返回变量名，不涉及值。"""
     required = {
-        "POSTGRES_PASSWORD": settings.postgres_password,
+        "AI_DB_PASSWORD": settings.ai_db_password,
         "REDIS_PASSWORD": settings.redis_password,
         "EMBEDDING_API_KEY": settings.embedding_api_key,
     }

@@ -5,11 +5,13 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import psycopg
+import psycopg.sql
 import pytest
 import pytest_asyncio
 import redis.asyncio as aioredis
 from fastapi.testclient import TestClient
 from psycopg_pool import AsyncConnectionPool
+from pydantic import SecretStr
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.redis import RedisContainer
 
@@ -57,6 +59,8 @@ PG_IMAGE = (
 )
 REDIS_IMAGE = "redis:7-alpine"
 PG_USER, PG_PASSWORD, PG_DB = "test", "test-only-password", "implmind"
+# Python 专用的受限角色（Java 的 V2__ai_role.sql 创建，docs/adr/0014）
+AI_ROLE, AI_ROLE_PASSWORD = "implmind_ai", "role-test-only-password-0123456789"
 # 与 deploy/docker-compose.yml 一致：生产的 Redis 带 --requirepass，测试走同样的认证路径
 REDIS_TEST_PASSWORD = "redis-test-only-password"
 
@@ -141,10 +145,33 @@ def pg_settings(pg_container: PostgresContainer, pg_conninfo: str) -> Settings:
         postgres_host=pg_container.get_container_host_ip(),
         postgres_port=int(pg_container.get_exposed_port(5432)),
         postgres_db=PG_DB,
+        # 属主账号（只有开发工具会用）和服务账号都指向测试容器的账号：这些测试关心的是业务逻辑。
+        # 受限角色 implmind_ai 本身的权限，由 test_ai_role.py 专门验证。
         postgres_user=PG_USER,
         postgres_password=PG_PASSWORD,
+        ai_db_user=PG_USER,
+        ai_db_password=PG_PASSWORD,
         _env_file=None,
     )  # type: ignore[call-arg]
+
+
+@pytest.fixture(scope="session")
+def role_can_log_in(pg_container: PostgresContainer) -> None:
+    """Java 启动时会同步口令；测试里由超级用户代做这一步。"""
+    with psycopg.connect(pg_container.conninfo, autocommit=True) as conn:
+        conn.execute(
+            psycopg.sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
+                psycopg.sql.Identifier(AI_ROLE), psycopg.sql.Literal(AI_ROLE_PASSWORD)
+            )
+        )
+
+
+@pytest.fixture
+def restricted_settings(pg_settings: Settings, role_can_log_in: None) -> Settings:
+    """服务账号是受限角色，属主账号仍是测试容器的账号：和生产的配置形状一致。"""
+    return pg_settings.model_copy(
+        update={"ai_db_user": AI_ROLE, "ai_db_password": SecretStr(AI_ROLE_PASSWORD)}
+    )
 
 
 @pytest_asyncio.fixture

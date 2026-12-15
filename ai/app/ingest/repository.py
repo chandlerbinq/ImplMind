@@ -1,12 +1,14 @@
 """入库用到的全部数据库读写。
 
 写权限边界（ARCHITECTURE.md 第 4 节）：Python 只写
-  - chunk：全部列
+  - chunk：插入和删除（从不更新：重新入库是先删后插）
   - ingest_task：status、attempts、started_at、finished_at、error_msg
   - document：status、chunk_count、error_msg
-其余表只读。所有写库的 SQL 都集中在本文件，便于审查；
-tests/test_ingest_repository.py 里有一个静态测试把这条边界锁住，
-数据库角色层面的强制（Python 专用角色）排在 M2，由 Java 侧的 Flyway 脚本创建。
+其余表只读或根本读不到。所有写库的 SQL 都集中在本文件，便于审查；
+tests/test_ingest_repository.py 里有一个静态测试把这条边界锁住。
+数据库角色 implmind_ai 在数据库一侧强制同一条边界：由 Java 侧的 Flyway 脚本
+V2__ai_role.sql 创建并授权（docs/adr/0014-python-database-role.md），
+tests/test_ai_role.py 用这个角色把本文件的全部操作跑一遍。
 
 所有 SQL 都参数化。状态更新全部带 WHERE status = 原状态 的条件（5.7），这让重复投递、重复消费、
 多个 Worker 并发时的结果是确定的，而不是互相覆盖。

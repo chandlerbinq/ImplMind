@@ -75,6 +75,8 @@ def test_new_settings_have_documented_defaults() -> None:
     assert s.llm_thinking_enabled is False  # 问答默认关闭思考
     # 密钥没有默认值：没配置就是 None，由用到它的组件报错
     assert s.llm_api_key is None and s.embedding_api_key is None and s.postgres_password is None
+    # 服务账号默认是受限角色 implmind_ai，口令没有默认值（ADR 0014）
+    assert s.ai_db_user == "implmind_ai" and s.ai_db_password is None
 
 
 @pytest.mark.parametrize("dim", [512, 768, 1023, 1025, 2048])
@@ -95,9 +97,15 @@ def test_api_keys_are_masked_in_repr() -> None:
         llm_api_key="sk-llm-secret-value",
         embedding_api_key="sk-emb-secret-value",
         postgres_password="pg-secret-value",
+        ai_db_password="ai-db-secret-value",
     )
     shown = repr(s) + str(s)
-    for secret in ("sk-llm-secret-value", "sk-emb-secret-value", "pg-secret-value"):
+    for secret in (
+        "sk-llm-secret-value",
+        "sk-emb-secret-value",
+        "pg-secret-value",
+        "ai-db-secret-value",
+    ):
         assert secret not in shown
 
 

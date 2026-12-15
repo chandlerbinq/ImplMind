@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_db: str = "implmind"
+    # 服务进程（API 和 Worker）用受限的角色 implmind_ai 连接，只有它需要的权限
+    # （docs/adr/0014-python-database-role.md）。角色由 Java 侧的 Flyway 创建，
+    # 口令由 Java 启动时同步。
+    ai_db_user: str = "implmind_ai"
+    ai_db_password: SecretStr | None = None
+    # 属主账号：服务进程不使用，生产环境里不要给 ai 容器。只有 devtools/ingest_docs.py 用它
+    # （建库、执行迁移、登记用户和知识库），那是只在开发机上运行的工具。
     postgres_user: str = "implmind"
     postgres_password: SecretStr | None = None
 
