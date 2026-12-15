@@ -43,9 +43,11 @@
   - `index`、`reindex`：`taskId, action, docId, kbId, filePath, fileHash`；
   - `delete_doc`：`taskId, action, docId, kbId`（5.6 写的是 `kbId`、`filePath`、`fileHash` 为空，但 Python 的核对对"有值"才比较，带上 `kbId` 让它多核对一项）；
   - `delete_kb`：`taskId, action, kbId`。
-- **补偿**：定时任务，每 5 分钟扫描 `status = PENDING AND published_at IS NULL AND created_at < now() - 1 分钟` 的任务，每次最多 100 条，按 id 顺序重新投递。1 分钟的余量是为了不和刚提交、正在做第一次投递的请求抢。
+- **补偿**：定时任务，每 5 分钟扫描两类任务，每次最多 100 条，按 id 顺序重新投递：①`status = PENDING AND published_at IS NULL AND created_at < now() - 1 分钟`（`XADD` 没成功或没来得及）；②**ADR 0016 I5 新增**：`status = PENDING AND published_at < now() - 30 分钟`（`XADD` 成功之后消息丢了：Redis 崩溃时 AOF 最多丢 1 秒，或被 `MAXLEN` 裁剪；否则文档永远停在 `PENDING`，重新入库和删除都返回 40902）。重投之后把 `published_at` 刷新为现在，否则每 5 分钟重投一次。阈值 `implmind.ingest.republish-after`（默认 30 分钟）。1 分钟的余量是为了不和刚提交、正在做第一次投递的请求抢。
 - **重复投递无害**：`XADD` 成功但写 `published_at` 失败，补偿会再投一次。Python 的 Worker 靠条件更新认领任务（5.6 防重复消费），第二条消息会被识别为"已完成或次数用尽"直接确认。
 - **单实例**：补偿任务没有分布式锁，只部署一个 Java 实例（10.2）。多实例时重复投递仍然无害，只是白做。
+- **文件权限（ADR 0016 I4）**：上传目录 `rwxr-x---`，文件 `rw-r-----`（显式设置：`Files.createTempFile` 默认是 `rw-------`，改名后保留，另一个用户或容器里的 Python 会读不了，错误现象是"重试 3 次后失败"，看上去像共享卷故障）。共享卷的约定：Java 和 `ai` 容器以同一个组运行（M3 的 compose 里指定）。
+- **已接受的风险（ADR 0016 S10）**：Spring 在进控制器之前就解析 multipart、把文件写到临时目录，权限检查在服务里，所以没有权限的已登录用户也能让服务器收完 50MB 才得到 403（`/tmp` 在 instabox 上是内存）。需要登录，单次不超过 51MB；M3 部署时在 nginx 层限流。
 - Stream 用 `MAXLEN ~ 10000` 近似裁剪：已确认的消息留在 Stream 里，不裁剪会一直占用 Redis 的内存（上限 200MB）。裁剪只会丢掉最老的消息；在正常速率下它们早已处理完，万一丢掉了未处理的，补偿任务也不会重投它们（`published_at` 已写），所以裁剪长度要远大于可能的积压量。
 
 ### 文档操作

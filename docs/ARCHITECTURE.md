@@ -142,7 +142,7 @@ ImplMind 是面向实施团队的企业知识库问答平台：
 | 41300 | 文件过大 | |
 | 41500 | 文件类型不支持 | 业务校验：上传文件的类型不在支持范围内 |
 | 41501 | 请求内容类型不支持 | 框架层：请求的 Content-Type 与接口要求不符 |
-| 42900 | 请求过于频繁 | 问答限流（每用户任意 60 秒内最多 20 次）；登录失败 5 次后账号锁定 15 分钟期间也返回它 |
+| 42900 | 请求过于频繁 | 问答限流（每用户任意 60 秒内最多 20 次）；同一用户名 15 分钟内第 6 次登录尝试起被锁定，锁定期间也返回它 |
 | 50000–50099 | 服务内部错误 | 50000 未预期的异常，50001 AI 服务不可用（连不上、返回非 200、流中途断开），50002 模型调用失败或响应超时 |
 
 HTTP 状态码与错误码首三位一致（如 40301 → HTTP 403）。
@@ -277,7 +277,7 @@ data: {"code": 50002, "message": "模型调用失败"}
 - **崩溃恢复**：Worker 启动时及每分钟用 `XAUTOCLAIM` 回收超过 10 分钟未确认的消息。
 - **防重复消费**：Worker 先执行条件更新 `UPDATE ingest_task SET status='PROCESSING', attempts=attempts+1 WHERE id=:taskId AND status IN ('PENDING','PROCESSING') AND attempts < :max`，影响行数为 0 则直接 `XACK` 跳过。
 - **次数耗尽后的收尾**：条件更新影响行数为 0 时，如果任务仍是 `PROCESSING`、`attempts >= :max`，并且超过 10 分钟（与 `XAUTOCLAIM` 的空闲时间相同）没有被更新，说明上一次处理中途崩溃，或写 `FAILED` 状态时数据库不可用。此时 Worker 把任务置 `FAILED`（`error_msg` 写"处理多次中断，已放弃"），`index`/`reindex` 的文档若仍是 `PROCESSING` 也置 `FAILED`，再 `XACK`；否则文档永远停在 `PROCESSING`，重新入库和删除都返回 40902（5.7）。10 分钟内有更新的任务不动，它可能仍在处理（例如补偿投递产生的重复消息）。收尾时数据库出错则不 `XACK`，等待下一次回收。
-- **补偿投递**：Java 在事务提交后才 `XADD`，成功后写 `ingest_task.published_at`。定时任务每 5 分钟扫描 `status = PENDING AND published_at IS NULL` 且创建超过 1 分钟的任务重新投递（简化版 Outbox，每次最多 100 条）。重复投递无害（见上"防重复消费"）；补偿任务没有分布式锁，只部署一个 Java 实例。
+- **补偿投递**：Java 在事务提交后才 `XADD`，成功后写 `ingest_task.published_at`。定时任务每 5 分钟扫描 `status = PENDING AND published_at IS NULL` 且创建超过 1 分钟的任务重新投递（简化版 Outbox，每次最多 100 条）。重复投递无害（见上"防重复消费"）；补偿任务没有分布式锁，只部署一个 Java 实例。补偿也重投"`PENDING` 且 `published_at` 早于 30 分钟"的任务（`XADD` 成功之后消息丢了，如 Redis 崩溃，否则文档永远停在 `PENDING`），重投后刷新 `published_at`。
 
 ### 5.7 文档状态机
 ```
@@ -405,7 +405,7 @@ LIMIT :top_k;
 ---
 
 ## 8. 安全设计
-- 密码 BCrypt，长度 8–72 字节；登录失败 5 次锁定 15 分钟（Redis 计数，按用户名，不存在的用户名同样计数；锁定期间返回 42900）。细节和取舍见 `docs/adr/0009-auth-and-permissions.md`。
+- 密码 BCrypt，长度 8–72 字节；同一用户名在 15 分钟内第 6 次登录尝试起被锁定（Redis 里在验证口令之前原子计数，按用户名，不存在的用户名同样计数，成功登录清零；锁定期间返回 42900）。细节和取舍见 `docs/adr/0009-auth-and-permissions.md`。
 - access token 只含用户 id，不含角色；每个请求按用户 id 查一次用户，禁用账号和改角色立即生效。
 - 初始管理员：Java 启动时若 `sys_user` 表为空，用环境变量 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 创建 ADMIN 账号；表不为空则忽略。密码不写入 Flyway 脚本和 Git。
 - JWT：access token 30 分钟（HS256，`JWT_SECRET` 至少 32 字节，启动自检），refresh token 7 天，是不透明随机串，Redis 只存摘要，每次刷新轮换，以支持登出作废。
@@ -636,9 +636,10 @@ LIMIT :top_k;
 
 ## 17. 变更记录
 
-### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md` 至 `0014-python-database-role.md`）
+### v1.4（M2 实现同步，持续更新，见 `docs/adr/0009-auth-and-permissions.md` 至 `0016-m2-review-fixes.md`）
 - 认证：access token 不含角色、每请求查用户；refresh token 为不透明串并轮换；登录锁定按用户名计数、锁定返回 42900；新增错误码 40300（5.2、5.3、第 8 节）。
 - 接口文档：springdoc 3.2.0，界面 `/api/docs`、JSON `/api/docs/openapi`，开关 `API_DOCS_ENABLED`；每个接口有标签和摘要，测试核对没有接口漏掉文档；SSE 另在真实服务器上测响应头提前提交、逐事件到达、客户端断开（第 3、8、12.1 节，`docs/adr/0015-api-docs-and-streaming-test.md`）。
+- 合并前审查的修正：登录锁定改为验证前原子计数（并发请求不能越过 5 次）、公开接口不解析 `Authorization` 头、AI 角色口令同步失败时不泄露口令、补偿也重投"已投递但 30 分钟仍是 `PENDING`"的任务、上传文件权限、角色属性在 V3 里重设（第 5.6、8 节，`docs/adr/0016-m2-review-fixes.md`）。
 - Python 专用数据库角色 `implmind_ai`：Flyway V2 创建并授权，口令由 Java 启动时同步，Python 服务进程改用它连接；授权比原先写的"其余表只读"更严，不给用户表和会话消息表（第 8、14 节，`docs/adr/0014-python-database-role.md`）。
 - 文档：上传校验（docx、md 的文件头规则）、落盘顺序、投递与补偿细节、文档操作规则（5.3、5.6、7.1，`docs/adr/0012-documents-and-ingest-dispatch.md`）。
 - 知识库与成员：新增错误码 40402；MEMBER 访问不存在的知识库也得 40301；权限缓存的版本号方案；删除知识库同事务写 `delete_kb` 任务（5.2、5.3、7.4，`docs/adr/0011-knowledge-base-permissions.md`）。

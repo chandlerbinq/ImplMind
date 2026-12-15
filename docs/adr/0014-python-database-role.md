@@ -36,9 +36,11 @@ ADR 0003 把"Python 专用的受限角色"记为遗留项，M1 合并前的审�
 |---|---|---|
 | V2 里创建角色时是 `NOLOGIN`、没有口令；`IF NOT EXISTS` | 角色是**集群级**的，同一个集群里的另一个库（如 devtools 建的评测库）再执行 V2 时角色已存在，只需要重新授权。没有口令之前谁也登不上来，不存在"带着空口令或默认口令的账号" | 在脚本里写默认口令 |
 | 口令不进 Flyway：Java 每次启动时用 `AI_DB_PASSWORD` 同步（`ALTER ROLE implmind_ai LOGIN PASSWORD …`） | 口令不写进迁移脚本、不经过 Flyway 的占位符（占位符值可能出现在日志里），也不会因为"V2 只执行一次"而无法更换口令：改环境变量、重启 Java 即可轮换 | Flyway 占位符 `${ai_db_password}`；单独的轮换脚本 |
-| 同步用 `set_config(…, true)` 绑定参数传口令，再在 `DO` 块里用 `format('%L')` 拼出 `ALTER ROLE` | `ALTER ROLE` 不能带参数；`%L` 做正确的转义，口令里有引号也不会破坏语句；语句文本里不含口令，开 `log_statement = ddl` 也不会把口令记进日志 | 在 Java 里拼接字符串；在客户端预先算出 SCRAM 校验值（口令连明文都不到服务器，但要自己实现 SCRAM，对这个项目不值得） |
+| 同步用 `set_config(…, true)` 绑定参数传口令，再在 `DO` 块里用 `format('%L')` 拼出 `ALTER ROLE` | `ALTER ROLE` 不能带参数；`%L` 做正确的转义，口令里有引号也不会破坏语句；语句文本里不含口令，开 `log_statement = ddl` 也不会把口令记进日志。**失败路径（ADR 0016 I1）**：动态语句一旦报错，PostgreSQL 在 `CONTEXT` 里会原样打印整条语句，口令就在里面；所以 `DO` 块里捕获异常，用只含 `SQLSTATE` 的信息重新抛出 | 在 Java 里拼接字符串；在客户端预先算出 SCRAM 校验值（口令连明文都不到服务器，但要自己实现 SCRAM，对这个项目不值得） |
 | `AI_DB_PASSWORD` 缺失、少于 16 个字符或含 NUL 时 Java 启动失败 | 与 `INTERNAL_TOKEN`、`JWT_SECRET` 一致：宁可启动失败，也不带着没有口令的角色运行（那样 Python 连不上，错误出现在别的地方） | 缺失时跳过同步 |
 | 执行迁移的账号需要 `CREATEROLE`（官方镜像里 `POSTGRES_USER` 是超级用户，满足） | `CREATE ROLE` 和 `ALTER ROLE` 的前提。如果以后迁移账号降权，要么给它 `CREATEROLE`，要么由运维预先创建角色（`IF NOT EXISTS` 会跳过创建，授权仍会执行） | |
+
+**前置条件（ADR 0016 S8）**：角色创建时是 `NOLOGIN`，口令只由 Java 启动时同步，`devtools/ingest_docs.py` 不同步。所以在一个全新的集群上，必须先启动过一次 Java，Python 的服务和评测才连得上。**已存在的角色（ADR 0016 S7）**：V3 无论角色是谁建的，都重设 `NOSUPERUSER NOCREATEDB …`，运维预先建成宽权限的角色不会让"受限角色"名不副实。
 
 ### Python 一侧
 
