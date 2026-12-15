@@ -154,6 +154,64 @@ class AiRoleMigrationTest {
   }
 
   @Test
+  void aRolePrecreatedWithWidePrivilegesIsBroughtBackToTheMinimumButKeepsItsLogin()
+      throws Exception {
+    // 运维预先把角色建成了宽权限的（ADR 0016 S7）：V2 只会授权，不会收回
+    String v3 =
+        Files.readString(
+            Path.of("src/main/resources/db/migration/V3__ai_role_attributes.sql"),
+            StandardCharsets.UTF_8);
+    String database = postgres.getDatabaseName();
+    try (Connection conn = owner(database);
+        Statement statement = conn.createStatement()) {
+      try {
+        statement.execute(
+            "ALTER ROLE implmind_ai SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT"
+                + " LOGIN PASSWORD 'whatever-the-operator-set'");
+        assertThat(has(database, "SELECT rolsuper FROM pg_roles WHERE rolname = 'implmind_ai'"))
+            .as("前提：角色确实是超级用户")
+            .isTrue();
+
+        statement.execute(v3);
+
+        try (ResultSet rs =
+            statement.executeQuery(
+                "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,"
+                    + " rolinherit, rolcanlogin FROM pg_roles WHERE rolname = 'implmind_ai'")) {
+          assertThat(rs.next()).isTrue();
+          assertThat(rs.getBoolean("rolsuper")).isFalse();
+          assertThat(rs.getBoolean("rolcreatedb")).isFalse();
+          assertThat(rs.getBoolean("rolcreaterole")).isFalse();
+          assertThat(rs.getBoolean("rolreplication")).isFalse();
+          assertThat(rs.getBoolean("rolbypassrls")).isFalse();
+          assertThat(rs.getBoolean("rolinherit")).isFalse();
+          // 登录和口令不归这个脚本管
+          assertThat(rs.getBoolean("rolcanlogin")).isTrue();
+        }
+        // 口令也没被动过：仍然能用原来的口令登录
+        DriverManager.getConnection(url(database), "implmind_ai", "whatever-the-operator-set")
+            .close();
+      } finally {
+        // 恢复成测试的初始状态，别影响别的用例
+        statement.execute("ALTER ROLE implmind_ai NOLOGIN PASSWORD NULL");
+      }
+    }
+  }
+
+  @Test
+  void flywayAppliesVersionThreeAfterVersionTwo() throws Exception {
+    try (Connection conn = owner(postgres.getDatabaseName());
+        ResultSet rs =
+            conn.createStatement()
+                .executeQuery(
+                    "SELECT string_agg(version, ',' ORDER BY installed_rank) FROM"
+                        + " flyway_schema_history WHERE success")) {
+      rs.next();
+      assertThat(rs.getString(1)).isEqualTo("1,2,3");
+    }
+  }
+
+  @Test
   void theScriptCanBeRunAgainOnTheSameDatabaseWithoutError() throws Exception {
     // Python 的测试夹具和开发工具都是把迁移脚本原样执行，不经过 Flyway 的版本表
     String v2 =
