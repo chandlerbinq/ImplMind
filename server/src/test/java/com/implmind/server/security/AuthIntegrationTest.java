@@ -19,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -331,6 +332,87 @@ class AuthIntegrationTest {
   @Test
   void aMissingTokenIs40101WithATraceId() throws Exception {
     assertError(me(null), 401, 40101);
+  }
+
+  // ------------------------------------------------------------------ 公开接口不看令牌头（ADR 0016 I3）
+
+  /** 一个已经过期的、签名有效的 access token。 */
+  private String expiredToken(long userId) {
+    Clock twoHoursAgo = Clock.fixed(Instant.now().minus(Duration.ofHours(2)), ZoneOffset.UTC);
+    return new JwtService(props, twoHoursAgo).issueAccessToken(userId).value();
+  }
+
+  private MvcResult postWithHeader(String path, String authorization, Object body)
+      throws Exception {
+    return mvc.perform(
+            post(path)
+                .header("Authorization", authorization)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(new tools.jackson.databind.json.JsonMapper().writeValueAsString(body)))
+        .andReturn();
+  }
+
+  @Test
+  void loggingInWorksEvenWhenTheRequestCarriesAnExpiredOrGarbageTokenHeader() throws Exception {
+    long id = createUser("alice", "correct-horse", "MEMBER", true);
+    Map<String, String> credentials = Map.of("username", "alice", "password", "correct-horse");
+
+    for (String header :
+        new String[] {
+          "Bearer " + expiredToken(id), "Bearer not-a-jwt", "Bearer a.b.c", "Bearer "
+        }) {
+      MvcResult result = postWithHeader("/api/v1/auth/login", header, credentials);
+      assertThat(result.getResponse().getStatus()).as(header).isEqualTo(200);
+    }
+  }
+
+  @Test
+  void refreshingWorksWhenTheFrontendSendsTheExpiredAccessTokenToo() throws Exception {
+    long id = createUser("alice", "correct-horse", "MEMBER", true);
+    String refresh = read(login("alice", "correct-horse"), "$.data.refreshToken");
+
+    MvcResult result =
+        postWithHeader(
+            "/api/v1/auth/refresh", "Bearer " + expiredToken(id), Map.of("refreshToken", refresh));
+
+    assertThat(result.getResponse().getStatus()).isEqualTo(200);
+    assertThat(read(result, "$.data.accessToken")).isNotBlank();
+  }
+
+  @Test
+  void aBadTokenHeaderStillStopsEveryRequestThatIsNotPublic() throws Exception {
+    long id = createUser("alice", "correct-horse", "MEMBER", true);
+
+    assertError(me("not-a-jwt"), 401, 40101);
+    assertError(me(expiredToken(id)), 401, 40102);
+    // logout 需要登录：带着过期的头不行
+    assertThat(
+            postWithHeader(
+                    "/api/v1/auth/logout",
+                    "Bearer " + expiredToken(id),
+                    Map.of("refreshToken", "x"))
+                .getResponse()
+                .getStatus())
+        .isEqualTo(401);
+  }
+
+  @Test
+  void onlyThePostMethodOfLoginIsExemptNotTheOtherMethods() throws Exception {
+    MvcResult result =
+        mvc.perform(get("/api/v1/auth/login").header("Authorization", "Bearer not-a-jwt"))
+            .andReturn();
+
+    // GET 不是公开的：令牌头照常被验证，坏令牌得到 401（而不是 405）
+    assertError(result, 401, 40101);
+  }
+
+  @Test
+  void theHealthEndpointAndTheDocsIgnoreABadTokenHeader() throws Exception {
+    for (String path : new String[] {"/actuator/health", "/api/docs/openapi"}) {
+      MvcResult result =
+          mvc.perform(get(path).header("Authorization", "Bearer not-a-jwt")).andReturn();
+      assertThat(result.getResponse().getStatus()).as(path).isEqualTo(200);
+    }
   }
 
   @Test
